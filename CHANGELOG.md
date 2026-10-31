@@ -101,6 +101,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
   YAML `api.asyncapi.file`) is read like `asyncapi.json`: as plain data, with
   aliases capped and repeated keys refused, and a broken one named with its
   line. `yaml` is now a direct dependency, at the version already installed.
+- **Site language.** `lang` in markline.json sets the pages' `<html lang>`
+  for a site written in one language other than English, without setting up
+  `i18n`. A site with a single locale now uses that locale's id too (it got
+  `en` before).
 
 ### Changed
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI

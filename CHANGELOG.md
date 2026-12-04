@@ -5,6 +5,9 @@ All notable changes to `@markline/markline` and `@markline/create`.
 ## Unreleased
 
 ### Added
+- **WebSocket channels in full in `llms-full.txt`.** Each channel's query
+  parameters and headers, and each message's fields and first example, with
+  the same hiding as the pages (`api.hideExtensions`, `api.showDeprecated`).
 - **Very long examples are cut to their first lines.** A code card whose example
   is over 1,000 lines shows its first 1,000 and says how many there are; Show
   all puts the rest in (and makes it findable in the page), and Copy, Expand and

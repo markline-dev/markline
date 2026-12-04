@@ -17,6 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { pruneExample, pruneSchema } from "./openapi-prune.mjs";
 
 /** From the client's side: what it sends, what it receives, or (a 3.0 message no operation names) not said. */
 
@@ -111,13 +112,35 @@ function serverUrl(s) {
   return url.includes("://") || !protocol ? url : `${protocol}://${url}`;
 }
 
-/** One message, from a message object (or a `$ref` to one). */
-const examplesOf = (node) =>
-  Array.isArray(node?.examples)
-    ? node.examples.map((e) => (isNode(e) && "payload" in e ? e.payload : e)).filter((e) => e !== undefined)
-    : node?.example !== undefined
-      ? [node.example]
-      : [];
+/** Fields of an AsyncAPI Message Example Object (`{ name, summary, headers, payload }`). */
+const MESSAGE_EXAMPLE_KEYS = ["name", "summary", "headers", "payload"];
+
+/**
+ * Whether an example is a Message Example Object: every key one of its four. A
+ * payload that merely has a `name`, or a bare envelope with a `payload` key
+ * among others, is a payload, and is cleaned against the payload's schema.
+ */
+const isMessageExample = (e) => isNode(e) && Object.keys(e).length > 0 && Object.keys(e).every((k) => MESSAGE_EXAMPLE_KEYS.includes(k));
+
+/**
+ * A message's payload examples. Its `examples` are Message Example Objects: the
+ * payload is the `payload` key, and one without it (only `headers`, say) has no
+ * payload example. Their `headers` aren't shown anywhere, so they're dropped
+ * rather than printed unhidden. Any other example is taken as the payload
+ * itself, as older documents write it.
+ */
+const messageExamples = (m) => {
+  if (!Array.isArray(m?.examples)) return m?.example !== undefined ? [m.example] : [];
+  return m.examples
+    .map((e) => (isMessageExample(e) ? e.payload : e))
+    .filter((e) => e !== undefined);
+};
+
+/**
+ * A schema's own examples (a oneOf kind's): values of that schema, as written, to
+ * be cleaned against it. Not unwrapped like a message's, whose shape they don't have.
+ */
+const schemaExamples = (s) => (Array.isArray(s?.examples) ? s.examples : s?.example !== undefined ? [s.example] : []).filter((e) => e !== undefined);
 
 const idPart = (s) => s.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "message";
 
@@ -150,7 +173,7 @@ function messagesOf(raw, fallbackId, direction, refs) {
           summary: str(kind.summary),
           description: str(kind.description),
           payload: deref(member, refs),
-          examples: examplesOf(kind),
+          examples: schemaExamples(kind),
           deprecated: base.deprecated || kind.deprecated === true || undefined,
         },
       ];
@@ -165,7 +188,7 @@ function messagesOf(raw, fallbackId, direction, refs) {
       summary: str(m.summary),
       description: str(m.description),
       payload: deref(m.payload, refs),
-      examples: examplesOf(m),
+      examples: messageExamples(m),
     },
   ];
 }
@@ -454,6 +477,28 @@ export function attachChannels(
     else rest.push(c);
   }
   return { byResource, rest, hidden };
+}
+
+/**
+ * A channel without the fields `api.hideExtensions` flags, as the OpenAPI pruner
+ * leaves an operation: in its query, headers and payloads, and in their
+ * examples. A path parameter stays, without its schema if that's hidden: the URL
+ * needs it. Whole channels and messages were already left out when read.
+ */
+export function hideChannelFields(c, exts) {
+  if (!exts.length) return c;
+  return {
+    ...c,
+    parameters: c.parameters.map((p) => ({ ...p, schema: pruneSchema(p.schema, exts) })),
+    query: pruneSchema(c.query, exts),
+    headers: pruneSchema(c.headers, exts),
+    messages: c.messages.map((m) => {
+      const payload = pruneSchema(m.payload, exts);
+      // A payload hidden whole takes its examples with it.
+      const examples = m.payload && !payload ? [] : m.examples.map((e) => pruneExample(e, m.payload, exts));
+      return { ...m, payload, examples };
+    }),
+  };
 }
 
 /** A server URL and a channel address, with one slash between them: a channel's connection URL. */

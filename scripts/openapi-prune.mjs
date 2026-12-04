@@ -277,9 +277,16 @@ class Pruner {
       out.responses = Object.fromEntries(Object.entries(op.responses).map(([status, r]) => [status, this.response(r)]));
     }
     if (isNode(op.callbacks)) {
-      // A callback left with no path items would still list as an event.
+      // A callback flagged itself (or by its $ref's target) goes, as a flagged path
+      // item does; one left with no path items would still list as an event.
       out.callbacks = Object.fromEntries(
         Object.entries(op.callbacks)
+          .filter(([, cb]) => {
+            if (this.refGone(cb)) return false;
+            // A $ref to a callback component whose path items are all hidden is as empty.
+            const target = typeof cb?.$ref === "string" ? this.resolve(cb) : undefined;
+            return !isNode(target) || Object.keys(this.pathItems(target)).length > 0;
+          })
           .map(([name, cb]) => [name, isNode(cb) && typeof cb.$ref !== "string" ? this.pathItems(cb) : cb])
           .filter(([, cb]) => !isNode(cb) || Object.keys(cb).length > 0),
       );

@@ -232,19 +232,32 @@ export function channelRecords(dir, spec, api, toPlainText = (s) => s) {
 
 const DIRECTION = { send: "Send", receive: "Receive", unspecified: "Message" };
 
+// llms-full.txt's channel section is bounded, as a document can describe hundreds
+// of channels whose messages share one large schema. Constants, not settings.
+
 /** Example lines llms-full.txt shows before cutting (at a line, with "…"). */
-const LLMS_EXAMPLE_LINES = 40;
+export const LLMS_EXAMPLE_LINES = 20;
+/** Fields a list shows before "… and N more fields on the page". */
+export const LLMS_FIELDS = 30;
+/**
+ * Bytes of the channel section printed in full. The channel that passes it is the
+ * last printed in full; the rest are listed with their links, as llms.txt lists them.
+ */
+export const LLMS_CHANNEL_BUDGET = 250_000;
 
 /** A schema's top-level fields as markdown list lines: name, type, required, deprecated, description. */
 function fieldLines(schema) {
   const props = schema && typeof schema === "object" && schema.properties && typeof schema.properties === "object" ? schema.properties : {};
   const required = new Set(Array.isArray(schema?.required) ? schema.required : []);
-  return Object.entries(props).map(([name, s]) => {
+  const lines = Object.entries(props).map(([name, s]) => {
     const type = Array.isArray(s?.type) ? s.type.join(" | ") : s?.type;
     const notes = [type, required.has(name) ? "required" : null, s?.deprecated === true ? "deprecated" : null].filter(Boolean);
     const desc = typeof s?.description === "string" && s.description.trim() ? `: ${s.description.trim().replace(/\s*\n\s*/g, " ")}` : "";
     return `- \`${name}\`${notes.length ? ` (${notes.join(", ")})` : ""}${desc}`;
   });
+  if (lines.length <= LLMS_FIELDS) return lines;
+  const more = lines.length - LLMS_FIELDS;
+  return [...lines.slice(0, LLMS_FIELDS), `- … and ${more} more field${more === 1 ? "" : "s"} on the page`];
 }
 
 /** An example as a json fence, its first LLMS_EXAMPLE_LINES lines when longer. */
@@ -254,22 +267,47 @@ function exampleFence(value) {
   return `\`\`\`json\n${shown.join("\n")}\n\`\`\``;
 }
 
+/** What a message's fields and example say, and the words for pointing back at them. */
+function messageBody(m) {
+  const fields = fieldLines(m.payload);
+  const example = m.examples.length ? exampleFence(m.examples[0]) : "";
+  const text = [fields.length ? `${fields.join("\n")}\n\n` : "", example ? `${example}\n\n` : ""].join("");
+  const what = fields.length && example ? "fields and example" : fields.length ? "fields" : "example";
+  // Compared uncut, so two that differ past a cap are both printed.
+  const key = JSON.stringify([m.payload?.properties ?? null, m.payload?.required ?? null, m.examples.length ? m.examples[0] : null, text]);
+  return { text, what, key };
+}
+
+const byteLength = (s) => Buffer.byteLength(s, "utf8");
+
 /**
  * llms.txt's list of channels and llms-full.txt's section on them: each channel's
  * page link, connection URL, description, path and query parameters and headers,
  * and its messages: direction, name, description, fields and first example. The
  * channels come from channelExtras() with api.hideExtensions already applied, so
  * nothing the pages hide is printed here. `abs` makes a path absolute.
+ *
+ * Bounded: a message whose fields and example read exactly like an earlier one's
+ * points back at it; field lists and examples are capped; and once the section
+ * passes LLMS_CHANNEL_BUDGET, the remaining channels get their llms.txt line only.
  */
 export function channelLlms(dir, spec, api, abs = (u) => u) {
   const pages = channelPages(dir, spec, api);
   if (!pages.length) return { index: "", full: "" };
   let index = "\n### WebSocket channels\n\n";
   let full = "\n\n---\n\n# WebSocket channels\n";
+  // Each body printed so far, with the message and channel it was printed for.
+  const printed = new Map();
+  const linkOnly = [];
   for (const { channel: c, page, url } of pages) {
     const title = c.title ?? c.address;
     const wss = joinUrl(c.servers[0] ?? "", c.address);
-    index += `- [${title}](${abs(url)}): \`${wss}\`\n`;
+    const line = `- [${title}](${abs(url)}): \`${wss}\`\n`;
+    index += line;
+    if (byteLength(full) > LLMS_CHANNEL_BUDGET) {
+      linkOnly.push(line);
+      continue;
+    }
     full += `\n## ${title}\n\n`;
     full += `[${page.title} › ${title}](${abs(url)}) · \`WSS ${wss}\`${c.deprecated ? " · deprecated" : ""}\n\n`;
     if (c.description) full += `${c.description}\n\n`;
@@ -281,12 +319,23 @@ export function channelLlms(dir, spec, api, abs = (u) => u) {
     const headers = fieldLines(c.headers);
     if (headers.length) full += `Headers:\n\n${headers.join("\n")}\n\n`;
     for (const m of c.messages) {
-      full += `### ${DIRECTION[m.direction]}: ${m.title ?? m.name}${m.deprecated ? " (deprecated)" : ""}\n\n`;
+      const name = m.title ?? m.name;
+      full += `### ${DIRECTION[m.direction]}: ${name}${m.deprecated ? " (deprecated)" : ""}\n\n`;
       if (m.description ?? m.summary) full += `${m.description ?? m.summary}\n\n`;
-      const fields = fieldLines(m.payload);
-      if (fields.length) full += `${fields.join("\n")}\n\n`;
-      if (m.examples.length) full += `${exampleFence(m.examples[0])}\n\n`;
+      const body = messageBody(m);
+      if (!body.text) continue;
+      const first = printed.get(body.key);
+      if (first) {
+        full += `Same ${body.what} as [${first.name} in ${first.title}](${first.link}).\n\n`;
+      } else {
+        printed.set(body.key, { name, title, link: abs(url) });
+        full += body.text;
+      }
     }
+  }
+  if (linkOnly.length) {
+    const n = linkOnly.length;
+    full += `\n## More channels\n\n${n} more channel${n === 1 ? " is" : "s are"} listed with links only; their full reference is on their pages.\n\n${linkOnly.join("")}`;
   }
   return { index, full };
 }

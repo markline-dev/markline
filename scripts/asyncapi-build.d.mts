@@ -40,6 +40,12 @@ export function channelRecords(
   api: unknown,
   toPlainText?: (s: string) => string,
 ): { url: string; title: string; content: string; meta: string }[];
+/** Example lines llms-full.txt shows before cutting. */
+export const LLMS_EXAMPLE_LINES: number;
+/** Fields a list in llms-full.txt shows before "… and N more fields on the page". */
+export const LLMS_FIELDS: number;
+/** Bytes of llms-full.txt's channel section printed in full; later channels are links only. */
+export const LLMS_CHANNEL_BUDGET: number;
 export function channelLlms(dir: string, spec: unknown, api: unknown, abs?: (url: string) => string): { index: string; full: string };
 export function asyncApiReport(
   dir: string,

@@ -7,7 +7,7 @@ import path from "node:path";
 import { normalize, placeChannels, type NormalizeOptions } from "../lib/openapi.ts";
 import { operationAnchors } from "../lib/apiref-view.ts";
 import { tagSlug } from "../lib/openapi-tags.ts";
-import { channelExtras, channelLlms, channelPages, channelRecords } from "../scripts/asyncapi-build.mjs";
+import { channelExtras, channelLlms, channelPages, channelRecords, LLMS_CHANNEL_BUDGET, LLMS_EXAMPLE_LINES, LLMS_FIELDS } from "../scripts/asyncapi-build.mjs";
 
 // The build's links to WebSocket channels (search records, llms files) land on
 // the ids the pages render: the same placement and the same anchor rule.
@@ -136,9 +136,9 @@ test("llms-full: query, headers and fields with type, required and deprecated; a
   assert.match(full, /Headers:\n\n- `x-trace` \(string, deprecated\)\n\n/);
   assert.match(full, /- `a` \(integer, required\): The a\. On two lines\.\n- `old` \(string, deprecated\)\n\n/);
   const fence = full.match(/```json\n([\s\S]*?)\n```/)![1].split("\n");
-  assert.equal(fence.length, 41);
-  assert.equal(fence[40], "…");
-  assert.deepEqual(fence.slice(0, 40), JSON.stringify(big, null, 2).split("\n").slice(0, 40));
+  assert.equal(fence.length, LLMS_EXAMPLE_LINES + 1);
+  assert.equal(fence[LLMS_EXAMPLE_LINES], "…");
+  assert.deepEqual(fence.slice(0, LLMS_EXAMPLE_LINES), JSON.stringify(big, null, 2).split("\n").slice(0, LLMS_EXAMPLE_LINES));
 });
 
 test("llms-full prints fields and examples with the pages' hiding: hidden fields and their values never appear", () => {
@@ -234,22 +234,22 @@ test("llms-full: a oneOf kind's own examples are cleaned against that kind; a he
   assert.doesNotMatch(full, /envsecret|hdrsecret|memberkey|membervalue/);
 });
 
-test("llms-full: a custom api.hideExtensions hides what it names; an example of exactly 40 lines isn't cut", () => {
+test("llms-full: a custom api.hideExtensions hides what it names; an example of exactly the cap's lines isn't cut", () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "markline-asyncapi-llms-ext-"));
   after(() => fs.rmSync(d, { recursive: true, force: true }));
   fs.mkdirSync(path.join(d, "api"));
-  // 40 lines exactly when pretty-printed: { "items": [ 36 numbers ] } with the braces and brackets.
-  const forty = { items: Array.from({ length: 36 }, (_, i) => i) };
-  assert.equal(JSON.stringify(forty, null, 2).split("\n").length, 40);
-  const fortyOne = { items: Array.from({ length: 37 }, (_, i) => i) };
+  // Exactly LLMS_EXAMPLE_LINES lines when pretty-printed: { "items": [ numbers ] } with the braces and brackets.
+  const atCap = { items: Array.from({ length: LLMS_EXAMPLE_LINES - 4 }, (_, i) => i) };
+  assert.equal(JSON.stringify(atCap, null, 2).split("\n").length, LLMS_EXAMPLE_LINES);
+  const pastCap = { items: Array.from({ length: LLMS_EXAMPLE_LINES - 3 }, (_, i) => i) };
   fs.writeFileSync(
     path.join(d, "api", "asyncapi.json"),
     JSON.stringify({
       asyncapi: "2.6.0",
       info: { title: "t", version: "1" },
       channels: {
-        "/v1/speech/{id}/a": { publish: { message: { name: "a", payload: { type: "object", properties: { fernfield: { type: "string", "x-fern-ignore": true }, kept: { type: "string" } } }, examples: [{ payload: forty }] } } },
-        "/v1/speech/{id}/b": { publish: { message: { name: "b", examples: [{ payload: fortyOne }] } } },
+        "/v1/speech/{id}/a": { publish: { message: { name: "a", payload: { type: "object", properties: { fernfield: { type: "string", "x-fern-ignore": true }, kept: { type: "string" } } }, examples: [{ payload: atCap }] } } },
+        "/v1/speech/{id}/b": { publish: { message: { name: "b", examples: [{ payload: pastCap }] } } },
       },
     }),
   );
@@ -259,7 +259,7 @@ test("llms-full: a custom api.hideExtensions hides what it names; an example of 
   assert.doesNotMatch(full, /fernfield/);
   assert.match(full, /`kept`/);
   const fences = [...full.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => m[1].split("\n"));
-  assert.deepEqual(fences.map((f) => [f.length, f.at(-1)]), [[40, "}"], [41, "…"]]);
+  assert.deepEqual(fences.map((f) => [f.length, f.at(-1)]), [[LLMS_EXAMPLE_LINES, "}"], [LLMS_EXAMPLE_LINES + 1, "…"]]);
 });
 
 test("llms-full: a bare envelope or a payload with a `name` field is a payload, cleaned against the message's schema", () => {
@@ -298,4 +298,109 @@ test("llms-full: a bare envelope or a payload with a `name` field is a payload, 
   const { full } = channelLlms(d, spec, {});
   for (const shown of ['"ok": "benvshown"', '"name": "Alice"', '"a": 1']) assert.ok(full.includes(shown), shown);
   assert.doesNotMatch(full, /benvsecret|namedsecret/);
+});
+
+/* ── llms-full's channel section is bounded ──────────────────────────────────── */
+
+/** A content folder whose AsyncAPI document has these channels, all on the speech page. */
+function docWith(channels: Record<string, unknown>) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "markline-asyncapi-llms-bound-"));
+  after(() => fs.rmSync(d, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(d, "api"));
+  fs.writeFileSync(path.join(d, "api", "asyncapi.json"), JSON.stringify({ asyncapi: "2.6.0", info: { title: "t", version: "1" }, channels }));
+  return d;
+}
+const fieldsOf = (n: number, prefix = "f") => ({ type: "object", properties: Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix}${i}`, { type: "string" }])) });
+const msg = (name: string, payload: unknown, example?: unknown) => ({ publish: { message: { name, payload, ...(example ? { examples: [{ payload: example }] } : {}) } } });
+
+test("llms-full: a message that reads exactly like an earlier one points back at it; any difference prints both", () => {
+  const shared = { type: "object", properties: { text: { type: "string", description: "Some text." } } };
+  // Past the example cut, so the printed lines match but the examples don't.
+  const longA = { items: Array.from({ length: LLMS_EXAMPLE_LINES + 5 }, (_, i) => i) };
+  const longB = { items: [...longA.items.slice(0, -1), 999] };
+  const d = docWith({
+    "/v1/speech/{id}/one": msg("first", shared, { text: "hi" }),
+    "/v1/speech/{id}/two": msg("again", shared, { text: "hi" }),
+    "/v1/speech/{id}/three": msg("onefieldmore", { ...shared, properties: { ...shared.properties, extra: { type: "string" } } }, { text: "hi" }),
+    "/v1/speech/{id}/four": msg("fieldsonly", shared),
+    "/v1/speech/{id}/five": msg("fieldsonlytoo", shared),
+    "/v1/speech/{id}/six": msg("longa", undefined, longA),
+    "/v1/speech/{id}/seven": msg("longb", undefined, longB),
+  });
+  const { full } = channelLlms(d, spec, {}, (u) => `https://docs.test${u}`);
+  const section = (name: string) => full.slice(full.indexOf(`: ${name}\n`), full.indexOf("\n### ", full.indexOf(`: ${name}\n`) + 1) >>> 0);
+  assert.match(section("again"), /^: again\n\nSame fields and example as \[first in One\]\(https:\/\/docs\.test\/api-reference\/speech#[^)]+\)\.\n/);
+  assert.doesNotMatch(section("again"), /`text`/);
+  // One field more: printed in full.
+  assert.match(section("onefieldmore"), /`extra`/);
+  // No example: only the fields are the same.
+  assert.match(section("fieldsonly"), /`text`/);
+  assert.match(section("fieldsonlytoo"), /^: fieldsonlytoo\n\nSame fields as \[fieldsonly in Four\]/);
+  // Alike up to the cut, different after it: both printed.
+  // first, onefieldmore, longa and longb; "again" points back instead.
+  assert.equal([...full.matchAll(/```json/g)].length, 4);
+  assert.doesNotMatch(full, /Same example as/);
+});
+
+test("llms-full: a field list shows LLMS_FIELDS fields, then says how many more", () => {
+  const d = docWith({
+    "/v1/speech/{id}/at": msg("at", fieldsOf(LLMS_FIELDS, "at")),
+    "/v1/speech/{id}/past": msg("past", fieldsOf(LLMS_FIELDS + 1, "past")),
+    "/v1/speech/{id}/many": { bindings: { ws: { query: fieldsOf(LLMS_FIELDS + 7, "q") } }, ...msg("many", undefined) },
+  });
+  const { full } = channelLlms(d, spec, {});
+  assert.ok(full.includes(`\`at${LLMS_FIELDS - 1}\``));
+  assert.doesNotMatch(full, /more fields? on the page[\s\S]*### Send: past/);
+  assert.ok(full.includes(`\`past${LLMS_FIELDS - 1}\` (string)\n- … and 1 more field on the page\n`));
+  assert.ok(!full.includes(`\`past${LLMS_FIELDS}\``));
+  assert.ok(full.includes(`\`q${LLMS_FIELDS - 1}\` (string)\n- … and 7 more fields on the page\n`));
+});
+
+test("llms-full: past the budget, the channel that crossed it is the last in full and the rest are links", () => {
+  // Each channel unique and about 6 KB, so nothing is deduped and the budget is crossed partway.
+  const n = Math.ceil(LLMS_CHANNEL_BUDGET / 6000) + 20;
+  const channels: Record<string, unknown> = {};
+  for (let i = 0; i < n; i++) {
+    const payload = { type: "object", properties: Object.fromEntries(Array.from({ length: LLMS_FIELDS }, (_, j) => [`c${i}f${j}`, { type: "string", description: "x".repeat(150) }])) };
+    channels[`/v1/speech/{id}/ch${String(i).padStart(4, "0")}`] = { "x-title": `Ch${String(i).padStart(4, "0")}`, ...msg(`m${i}`, payload) };
+  }
+  const d = docWith(channels);
+  const { index, full } = channelLlms(d, spec, {}, (u) => `https://docs.test${u}`);
+  const inFull = [...full.matchAll(/^## (Ch\d+)$/gm)].map((m) => m[1]);
+  assert.ok(inFull.length > 1 && inFull.length < n, String(inFull.length));
+  // Everything before the last full channel was under budget; with it, over.
+  const lastStart = full.indexOf(`\n## ${inFull.at(-1)}\n`);
+  assert.ok(Buffer.byteLength(full.slice(0, lastStart)) <= LLMS_CHANNEL_BUDGET);
+  const more = full.indexOf("\n## More channels\n");
+  assert.ok(Buffer.byteLength(full.slice(0, more)) > LLMS_CHANNEL_BUDGET);
+  // The rest: their llms.txt lines, in order, after the note.
+  const rest = n - inFull.length;
+  assert.ok(full.slice(more).startsWith(`\n## More channels\n\n${rest} more channels are listed with links only; their full reference is on their pages.\n\n`));
+  const links = full.slice(more).split("\n").filter((l) => l.startsWith("- ["));
+  assert.equal(links.length, rest);
+  assert.ok(index.endsWith(links.join("\n") + "\n"));
+  // llms.txt still lists every channel.
+  assert.equal(index.split("\n").filter((l) => l.startsWith("- [")).length, n);
+});
+
+test("llms-full: the section stays near the budget, whether channels share a schema or none do", () => {
+  // Shared: hundreds of channels whose messages are kinds of one large schema.
+  const big = fieldsOf(80, "shared");
+  const kinds = Array.from({ length: 12 }, (_, k) => ({ title: `Kind${k}`, ...big }));
+  const shared: Record<string, unknown> = {};
+  for (let i = 0; i < 400; i++) shared[`/v1/speech/{id}/s${i}`] = msg(`m${i}`, { oneOf: kinds }, { shared0: "v" });
+  // Unique: no two messages alike.
+  const unique: Record<string, unknown> = {};
+  for (let i = 0; i < 400; i++) unique[`/v1/speech/{id}/u${i}`] = msg(`m${i}`, fieldsOf(60, `u${i}_`), { [`u${i}_0`]: "v".repeat(500) });
+  for (const [name, channels] of [["shared", shared], ["unique", unique]] as const) {
+    const { full } = channelLlms(docWith(channels), spec, {});
+    const bytes = Buffer.byteLength(full);
+    // At most the budget, one channel past it, and a line for each channel listed after it.
+    assert.ok(bytes < LLMS_CHANNEL_BUDGET + 60_000, `${name}: ${bytes}`);
+  }
+  // In the shared document the field list is printed once; every other kind points back at it.
+  const { full } = channelLlms(docWith(shared), spec, {});
+  assert.equal(full.match(/`shared0`/g)?.length, 1);
+  const kindsInFull = full.match(/^### /gm)!.length;
+  assert.equal(full.match(/^Same fields as \[Kind0 in S0\]/gm)?.length, kindsInFull - 1);
 });

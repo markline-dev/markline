@@ -179,16 +179,6 @@ All notable changes to `@markline/markline` and `@markline/create`.
   header's picker.
 
 ### Fixed
-- **A callback flagged hidden on itself** (`x-internal` on the callback, or on
-  the component its `$ref` names), or a `$ref` to one whose path items are all
-  hidden, is now hidden, with the event it would list.
-- **The API reference's search finds webhooks** tagged for a resource, like the
-  page's own events, and an event given by several sources reads the same in
-  search as on the page: the first source to give a field (the tag's
-  `x-events`, then the operations', then the webhooks) wins it.
-- **Search and LLM links to a WebSocket channel titled like one of its page's
-  events** ("Event done" beside the event `done`) land on the channel, numbered
-  past the event as the page numbers it.
 - **AsyncAPI tags written as `$ref`** (3.0's `components/tags`, on a channel or
   operation) are read by the name they point at, so such a channel now joins
   the page that tag names (an OpenAPI resource of that name, say) instead of
@@ -307,6 +297,16 @@ All notable changes to `@markline/markline` and `@markline/create`.
   `payment-methods` → `paymentMethod`), and gets a `Result` suffix when it's a
   reserved word in JS, Python or Go (`types` → `typeResult`). Before, a tag like
   `text-to-speech` gave `const text-to-speech = …`, which doesn't run.
+- **A callback flagged hidden on itself** (`x-internal` on the callback, or on
+  the component its `$ref` names), or a `$ref` to one whose path items are all
+  hidden, is now hidden, with the event it would list.
+- **The API reference's search finds webhooks** tagged for a resource, like the
+  page's own events, and an event given by several sources reads the same in
+  search as on the page: the first source to give a field (the tag's
+  `x-events`, then the operations', then the webhooks) wins it.
+- **Search and LLM links to a WebSocket channel titled like one of its page's
+  events** ("Event done" beside the event `done`) land on the channel, numbered
+  past the event as the page numbers it.
 
 ## 0.1.8
 

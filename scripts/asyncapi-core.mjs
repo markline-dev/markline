@@ -250,7 +250,9 @@ function v2(raw, refs, servers, perspective) {
     const subscribe = refs.hidden(ch.subscribe) ? undefined : refs.get(ch.subscribe);
     const parameters = Object.entries(isNode(ch.parameters) ? ch.parameters : {}).map(([name, p]) => {
       const param = refs.get(p);
-      return { name, description: str(param?.description), schema: deref(param?.schema, refs) };
+      const schema = deref(param?.schema, refs);
+      if (refs.hidden(p) || (schema && pruneSchema(schema, refs.exts) === undefined)) return hiddenParam(name, address, refs.warnings);
+      return { name, description: str(param?.description), schema };
     });
     return [
       {
@@ -318,6 +320,7 @@ function v3(raw, refs, servers) {
     const address = str(ch.address) ?? key;
     const parameters = Object.entries(isNode(ch.parameters) ? ch.parameters : {}).map(([name, p]) => {
       const param = refs.get(p);
+      if (refs.hidden(p)) return hiddenParam(name, address, refs.warnings);
       // 3.0 parameters are strings, described by enum / default / examples rather than a schema.
       const schema = { type: "string" };
       if (Array.isArray(param?.enum)) schema.enum = param.enum;
@@ -407,6 +410,17 @@ function declaredTags(list, refs) {
 }
 
 /** Read an AsyncAPI document. One it can't read gives no channels and a warning, never a throw. */
+/**
+ * A channel parameter api.hideExtensions hides: the address needs it, so it's kept
+ * by name, without its description or schema (as OpenAPI's hidden path parameters
+ * are), and the build says so once per parameter.
+ */
+function hiddenParam(name, address, warnings) {
+  const line = `[markline] AsyncAPI: parameter "${name}" (${address}) is hidden, but the address needs it: it's shown by name only, without its description or schema.`;
+  if (!warnings.includes(line)) warnings.push(line);
+  return { name };
+}
+
 export function normalizeAsyncApi(input, opts = {}) {
   const warnings = [];
   const raw = isNode(input) ? input : {};

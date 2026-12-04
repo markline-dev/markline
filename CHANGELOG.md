@@ -5,6 +5,9 @@ All notable changes to `@markline/markline` and `@markline/create`.
 ## Unreleased
 
 ### Added
+- **WebSocket channels in full in `llms-full.txt`.** Each channel's query
+  parameters and headers, and each message's fields and first example, with
+  the same hiding as the pages (`api.hideExtensions`, `api.showDeprecated`).
 - **Very long examples are cut to their first lines.** A code card whose example
   is over 1,000 lines shows its first 1,000 and says how many there are; Show
   all puts the rest in (and makes it findable in the page), and Copy, Expand and
@@ -96,6 +99,13 @@ All notable changes to `@markline/markline` and `@markline/create`.
 - **Line numbers in the Expand dialog.** Copy still copies only the code.
 
 ### Changed
+- **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI
+  document declares (`tags`, or `info.tags` in 3.0) now gets a page, with its
+  description, for the channels that carry it; before, the declaration was
+  ignored and such channels went by their path. Channels with undeclared tags,
+  or no tags, are placed as before. A declared tag flagged hidden (`x-internal`)
+  now hides channels that carry only it, even where an OpenAPI resource has the
+  same name.
 - **One rule for every link.** A link to a `javascript:`, `data:`,
   `vbscript:` or `file:` URL is shown as its text. That covers Markdown, an
   `<a>`, a card, link-list item, path, bento card, feature or button, and API
@@ -175,6 +185,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   when shorter still; the icon keeps its size, and a long label is what
   gives way. The sidebar's Ask button uses `ai.label`, as the API
   reference's does, and takes at most half the row.
+- **AsyncAPI tags written as `$ref`** (3.0's `components/tags`, on a channel or
+  operation) are read by the name they point at, so such a channel now joins
+  the page that tag names (an OpenAPI resource of that name, say) instead of
+  going by its path or to the WebSockets page; a `$ref` that points at nothing
+  is reported once.
 - **WebSocket message previews in light mode** read as quiet text again, not
   dark inline-code chips.
 - **"On this page" follows the tab you're on.** It listed the first tab's

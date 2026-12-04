@@ -261,11 +261,11 @@ a response keeps its status and description without a sample. A query or header
 parameter that's hidden, or has a hidden schema, goes.
 
 A path parameter can't go, since the URL needs it. When it's hidden (flagged
-itself, on the component its `$ref` names, or by its schema), it's shown by name
-only: the page lists it as required, Try it asks for it with an empty field, and
-code samples use a placeholder. Its description, schema, example and allowed
-values are left out everywhere, and the build prints one line for each such
-parameter, with where it's used.
+itself, beside its `$ref`, on the component the `$ref` names, or by its
+schema), it's shown by name only: the page lists it as required, Try it asks for
+it with an empty field, and code samples use a placeholder. Its description, schema, example and allowed
+values are left out everywhere. The site build (not the dev server) prints one
+line for each hidden parameter name, with the operations that use it.
 
 <Note>Object examples lose the keys that are declared and hidden. A key the schema
 doesn't declare stays, since nothing marks it hidden. Examples written as strings

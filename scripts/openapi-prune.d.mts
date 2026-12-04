@@ -1,7 +1,11 @@
 // Types for scripts/openapi-prune.mjs, which lib/openapi.ts, scripts/asyncapi-core.mjs and the tests import.
 
 /** The path parameters pruneSpec() cuts to their names, each with where it's used ("GET /v1/x/{id}"). */
-export function hiddenPathParams(raw: unknown, hideExtensions: readonly string[]): { name: string; where: string[] }[];
+export function hiddenPathParams(
+  raw: unknown,
+  hideExtensions: readonly string[],
+  skipOperation?: (op: Record<string, unknown>) => boolean,
+): { name: string; where: string[] }[];
 export function pruneSpec<T>(raw: T, hideExtensions: readonly string[]): T;
 /** One schema's visible part, for a schema with no `$ref`s left. Undefined when nothing of it is visible. */
 export function pruneSchema<T>(schema: T, hideExtensions: readonly string[]): T | undefined;

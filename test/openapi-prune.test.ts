@@ -305,12 +305,14 @@ test("a hidden path parameter in components is cut to its name, since the URL ne
       parameters: {
         Id: { name: "id", in: "path", required: true, "x-internal": true, schema: { type: "string" } },
         Q: { name: "q", in: "query", "x-internal": true, schema: { type: "string" } },
+        Lone: { name: "lone", in: "path", required: true, "x-internal": true, description: "d" },
       },
     },
   };
   const out = pruneSpec(raw, EXTS) as any;
   assert.deepEqual(out.paths["/items/{id}"].get.parameters, [{ name: "id", in: "path", required: true }]);
-  assert.deepEqual(out.components.parameters.Id, { name: "id", in: "path", required: true });
+  // Every use of Id became a stub, so nothing points at it and it goes; one no use names stays, cut.
+  assert.deepEqual(out.components.parameters, { Lone: { name: "lone", in: "path", required: true } });
 });
 
 test("a callback flagged on itself, or through its $ref, is gone with the event it would list", () => {

@@ -182,8 +182,8 @@ All notable changes to `@markline/markline` and `@markline/create`.
   from config, and opens the same page in the version you pick, like the
   header's picker.
 - **A hidden path parameter is shown by name only.** A path parameter that
-  `api.hideExtensions` hides (flagged itself, on its `$ref`'s target, or by its
-  schema) used to keep its description and example, as the URL needs it. Now
+  `api.hideExtensions` hides (flagged itself, beside its `$ref`, on the `$ref`'s
+  target, or by its schema) used to keep its description and example, as the URL needs it. Now
   it keeps only its name, still required: no description, schema, example or
   allowed values on the page, in samples, Try it or the llms files. The same
   goes for an AsyncAPI channel parameter. The build says which, once each.

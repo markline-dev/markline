@@ -11,10 +11,12 @@
  * What's left of a hidden shape: an operation whose whole request schema is
  * hidden has no body, and a response keeps its status and description without
  * one. A query or header parameter with a hidden schema goes. A hidden path
- * parameter (flagged itself, by its `$ref`'s target or by its schema) can't go,
+ * parameter (flagged itself, beside its `$ref`, by the `$ref`'s target or by its
+ * schema) can't go,
  * because the URL needs it: it's kept as its name only, still required, with no
  * description, schema or example (hiddenPathParams() says which, for the build
- * to print). Object examples lose the
+ * to print). A parameter component that only such uses named goes, so the root
+ * keeps nothing of it either. Object examples lose the
  * declared hidden keys. Undeclared keys, examples written as strings and
  * `x-codeSamples` aren't rewritten.
  */
@@ -33,6 +35,8 @@ const isNull = (s) =>
 class Pruner {
   /** `$ref` strings of deleted components. */
   gone = new Set();
+  /** `$ref` strings a hidden path parameter was cut away from (pathStub), and the chain behind them. */
+  stubbed = new Set();
   root;
   exts;
 
@@ -74,6 +78,13 @@ class Pruner {
     let cur = this.root;
     for (const part of node.$ref.replace(/^#\//, "").split("/")) cur = isNode(cur) ? cur[part] : undefined;
     return this.resolve(cur, seen);
+  }
+
+  /** The node one `$ref` points at, without following further. */
+  resolveOnce(node) {
+    let cur = this.root;
+    for (const part of node.$ref.replace(/^#\//, "").split("/")) cur = isNode(cur) ? cur[part] : undefined;
+    return cur;
   }
 
   /** Flagged, or a reference to something deleted or flagged. */
@@ -235,16 +246,20 @@ class Pruner {
     return out;
   }
 
-  /** A parameter that hideExtensions hides: flagged itself, by its `$ref`'s target, or by its schema. */
+  /** A parameter that hideExtensions hides: flagged itself (beside a `$ref` too), by its `$ref`'s target, or by its schema. */
   paramHidden(p) {
-    const target = this.resolve(p);
-    return this.refGone(p) || this.ownFlag(target) || this.schemaGone(target?.schema);
+    return this.refGone(p) || this.schemaGone(this.resolve(p)?.schema);
   }
 
   /** A hidden path parameter as what's left of it: its name, required. Undefined for any other parameter. */
   pathStub(p) {
     const target = this.resolve(p);
     if (target?.in !== "path" || typeof target.name !== "string" || !this.paramHidden(p)) return undefined;
+    // The stub replaces the `$ref`; a component only stubbed uses pointed at goes (document()).
+    for (let n = p, seen = 0; isNode(n) && typeof n.$ref === "string" && seen < 32; seen++) {
+      this.stubbed.add(n.$ref);
+      n = this.resolveOnce(n);
+    }
     return { name: target.name, in: "path", required: true };
   }
 
@@ -360,23 +375,56 @@ class Pruner {
         if (isNode(c[section])) c[section] = this.section(c[section], section, each[section]);
       }
       out.components = c;
+      // A path parameter component that hidden uses pointed at, with nothing left
+      // pointing at it, would only keep what they hid in the document.
+      if (isNode(c.parameters) && this.stubbed.size) {
+        for (let changed = true; changed;) {
+          changed = false;
+          const used = refsIn(out);
+          for (const name of Object.keys(c.parameters)) {
+            const ref = `#/components/parameters/${name}`;
+            if (!this.stubbed.has(ref) || used.has(ref)) continue;
+            delete c.parameters[name];
+            changed = true;
+          }
+        }
+      }
     }
     return out;
   }
+}
+
+/** Every `$ref` string anywhere in a document. */
+function refsIn(doc) {
+  const out = new Set();
+  const seen = new WeakSet();
+  const walk = (v) => {
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (typeof v.$ref === "string") out.add(v.$ref);
+    for (const x of Object.values(v)) walk(x);
+  };
+  walk(doc);
+  return out;
 }
 
 /**
  * The path parameters pruneSpec() cuts to their names, one entry per name with
  * where it's used ("GET /v1/voices/{voice_id}"), so the build can say so once.
  */
-export function hiddenPathParams(raw, hideExtensions) {
+export function hiddenPathParams(raw, hideExtensions, skipOperation = () => false) {
   if (!hideExtensions.length || !isNode(raw)) return [];
   const pruner = new Pruner(raw, hideExtensions);
   const found = new Map();
-  const visit = (list, where) => {
+  const named = (p) => {
+    const t = pruner.resolve(p);
+    return isNode(t) && typeof t.name === "string" ? `${t.in} ${t.name}` : undefined;
+  };
+  const visit = (list, where, overridden = new Set()) => {
     for (const p of Array.isArray(list) ? list : []) {
       const stub = pruner.pathStub(p);
-      if (!stub) continue;
+      if (!stub || overridden.has(`path ${stub.name}`)) continue;
       if (!found.has(stub.name)) found.set(stub.name, []);
       const at = found.get(stub.name);
       if (!at.includes(where)) at.push(where);
@@ -386,8 +434,10 @@ export function hiddenPathParams(raw, hideExtensions) {
     for (const [route, item] of Object.entries(isNode(raw[key]) ? raw[key] : {})) {
       if (!isNode(item) || pruner.refGone(item)) continue;
       for (const m of METHODS) {
-        if (!isNode(item[m]) || pruner.ownFlag(item[m])) continue;
-        visit(item.parameters, `${m.toUpperCase()} ${route}`);
+        if (!isNode(item[m]) || pruner.ownFlag(item[m]) || skipOperation(item[m])) continue;
+        // A path-level parameter the operation declares again is the operation's.
+        const own = new Set((Array.isArray(item[m].parameters) ? item[m].parameters : []).map(named).filter(Boolean));
+        visit(item.parameters, `${m.toUpperCase()} ${route}`, own);
         visit(item[m].parameters, `${m.toUpperCase()} ${route}`);
       }
     }

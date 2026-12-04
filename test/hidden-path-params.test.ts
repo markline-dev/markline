@@ -7,7 +7,7 @@ import path from "node:path";
 import { hiddenPathParams, pruneSpec } from "../scripts/openapi-prune.mjs";
 // Plain JS without a declaration file, as the other tests load it.
 const { pathParamWarnings, specWarnings } = (await import("../scripts/openapi-order.mjs" as string)) as {
-  pathParamWarnings: (spec: unknown, exts: string[]) => string[];
+  pathParamWarnings: (spec: unknown, exts: string[], api?: unknown) => string[];
   specWarnings: (spec: unknown, cfg: unknown, readVersion: (id: string) => unknown) => string[];
 };
 import { normalizeAsyncApi } from "../scripts/asyncapi-core.mjs";
@@ -190,4 +190,93 @@ test("llms-full lists a hidden channel parameter by name only", () => {
   const { full } = channelLlms(d, spec, {});
   assert.match(full, /Path parameters:\n\n- `voice_id`\n\n/);
   assert.doesNotMatch(full, /SECRET_/);
+});
+
+// A flag beside a `$ref` hides that use only, and the component it names keeps
+// nothing in the root once no visible use points at it.
+const beside = {
+  openapi: "3.1.0",
+  info: { title: "t", version: "1" },
+  tags: [{ name: "voices" }],
+  paths: {
+    "/v1/p5/{p5}": { get: op("getP5", { parameters: [{ $ref: "#/components/parameters/P5", "x-internal": true }] }) },
+    "/v1/shared/{shared}": {
+      get: op("getShared", { parameters: [{ $ref: "#/components/parameters/Shared", "x-internal": true }] }),
+      put: op("putShared", { parameters: [{ $ref: "#/components/parameters/Shared" }] }),
+    },
+  },
+  components: {
+    parameters: {
+      P5: secretParam("p5"),
+      // A visible use keeps it whole.
+      Shared: { name: "shared", in: "path", required: true, description: "Shared description." },
+      Unused: { name: "unused", in: "path", required: true, description: "Not used anywhere." },
+    },
+  },
+};
+
+test("a flag beside a path parameter's $ref hides that use, and its component leaves the root", () => {
+  const doc = normalize(beside, { hideExtensions: EXTS });
+  assert.deepEqual(doc.operationsById.getP5.parameters.path, [{ name: "p5", in: "path", required: true }]);
+  assert.deepEqual(doc.operationsById.getShared.parameters.path, [{ name: "shared", in: "path", required: true }]);
+  assert.equal(doc.operationsById.putShared.parameters.path[0].description, "Shared description.");
+  const root = pruneSpec(beside, EXTS) as { components: { parameters: Record<string, unknown> } };
+  assert.doesNotMatch(JSON.stringify(root), /SECRET_/);
+  assert.deepEqual(Object.keys(root.components.parameters), ["Shared", "Unused"]);
+  assert.deepEqual(hiddenPathParams(beside, EXTS), [
+    { name: "p5", where: ["GET /v1/p5/{p5}"] },
+    { name: "shared", where: ["GET /v1/shared/{shared}"] },
+  ]);
+});
+
+test("the build's list leaves out hidden path items, overridden and hidden-anyway operations, and repeats", () => {
+  const routes = {
+    ...spec,
+    paths: {
+      // A flagged path item goes with everything in it.
+      "/gone/{id}": { "x-internal": true, parameters: [secretParam("id", { "x-internal": true })], get: op("gone") },
+      // Hidden at both levels on one route: one place, not "and 1 more".
+      "/both/{b}": { parameters: [secretParam("b", { "x-internal": true })], get: op("both", { parameters: [secretParam("b", { "x-internal": true })] }) },
+      // The operation declares p6 again, visibly: it's the operation's, so not listed for it.
+      "/over/{p6}": {
+        parameters: [secretParam("p6", { "x-internal": true })],
+        get: op("over", { parameters: [{ name: "p6", in: "path", required: true, description: "Visible." }] }),
+        delete: op("overDelete"),
+      },
+      // A list that names it twice still gives one place.
+      "/dup/{d}": { get: op("dup", { parameters: [secretParam("d", { "x-internal": true }), secretParam("d", { "x-internal": true })] }) },
+      // Deprecated and left out by showDeprecated: false.
+      "/old/{o}": { get: op("old", { deprecated: true, parameters: [secretParam("o", { "x-internal": true })] }) },
+    },
+  };
+  assert.deepEqual(hiddenPathParams(routes, EXTS), [
+    { name: "b", where: ["GET /both/{b}"] },
+    { name: "p6", where: ["DELETE /over/{p6}"] },
+    { name: "d", where: ["GET /dup/{d}"] },
+    { name: "o", where: ["GET /old/{o}"] },
+  ]);
+  const lines = pathParamWarnings(routes, EXTS);
+  assert.equal(lines[0], '[markline] path parameter "b" (GET /both/{b}) is hidden, but the URL needs it: it\'s shown by name only, without its description, schema or example.');
+  const quiet = specWarnings(routes, { api: { showDeprecated: false } }, () => null).filter((w) => w.includes("path parameter"));
+  assert.deepEqual(quiet.map((w) => w.match(/"(\w+)"/)![1]), ["b", "p6", "d"]);
+});
+
+test("AsyncAPI 3.0 channels sharing an address say a hidden parameter once", () => {
+  const v3 = normalizeAsyncApi(
+    {
+      asyncapi: "3.0.0",
+      info: { title: "t", version: "1" },
+      channels: {
+        a: { address: "/live/{room}", parameters: { room: { description: "SECRET_A", "x-internal": true } }, messages: { m: { payload: { type: "string" } } } },
+        b: { address: "/live/{room}", parameters: { room: { description: "SECRET_B", "x-internal": true } }, messages: { n: { payload: { type: "string" } } } },
+      },
+      operations: {
+        ra: { action: "receive", channel: { $ref: "#/channels/a" } },
+        rb: { action: "receive", channel: { $ref: "#/channels/b" } },
+      },
+    },
+    { hideExtensions: EXTS },
+  );
+  assert.doesNotMatch(JSON.stringify(v3.channels), /SECRET_/);
+  assert.equal(v3.warnings.filter((w) => w.includes('parameter "room"')).length, 1);
 });

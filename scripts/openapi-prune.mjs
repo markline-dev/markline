@@ -10,8 +10,11 @@
  *
  * What's left of a hidden shape: an operation whose whole request schema is
  * hidden has no body, and a response keeps its status and description without
- * one. A query or header parameter with a hidden schema goes; a path parameter
- * stays, without the schema, because the URL needs it. Object examples lose the
+ * one. A query or header parameter with a hidden schema goes. A hidden path
+ * parameter (flagged itself, by its `$ref`'s target or by its schema) can't go,
+ * because the URL needs it: it's kept as its name only, still required, with no
+ * description, schema or example (hiddenPathParams() says which, for the build
+ * to print). Object examples lose the
  * declared hidden keys. Undeclared keys, examples written as strings and
  * `x-codeSamples` aren't rewritten.
  */
@@ -40,7 +43,7 @@ class Pruner {
     for (const section of COMPONENT_SECTIONS) {
       for (const [name, item] of Object.entries(isNode(components[section]) ? components[section] : {})) {
         if (!this.ownFlag(item)) continue;
-        // A path parameter stays, whatever it's flagged: the URL needs it.
+        // A path parameter can't go, as the URL needs it: it's cut to its name (pathStub).
         if (section === "parameters" && item.in === "path") continue;
         this.gone.add(`#/components/${section}/${name}`);
       }
@@ -232,15 +235,24 @@ class Pruner {
     return out;
   }
 
+  /** A parameter that hideExtensions hides: flagged itself, by its `$ref`'s target, or by its schema. */
+  paramHidden(p) {
+    const target = this.resolve(p);
+    return this.refGone(p) || this.ownFlag(target) || this.schemaGone(target?.schema);
+  }
+
+  /** A hidden path parameter as what's left of it: its name, required. Undefined for any other parameter. */
+  pathStub(p) {
+    const target = this.resolve(p);
+    if (target?.in !== "path" || typeof target.name !== "string" || !this.paramHidden(p)) return undefined;
+    return { name: target.name, in: "path", required: true };
+  }
+
   parameters(list) {
     if (!Array.isArray(list)) return list;
     return list
-      .filter((p) => {
-        const target = this.resolve(p);
-        if (target?.in === "path") return true;
-        return !this.refGone(p) && !this.ownFlag(target) && !this.schemaGone(target?.schema);
-      })
-      .map((p) => this.parameter(p));
+      .filter((p) => this.resolve(p)?.in === "path" || !this.paramHidden(p))
+      .map((p) => this.pathStub(p) ?? this.parameter(p));
   }
 
   /** `x-events` as a `name → definition` map; a list of bare names has nothing to clean. */
@@ -338,7 +350,7 @@ class Pruner {
       const each = {
         schemas: (s) => this.schema(s),
         responses: (r) => this.response(r),
-        parameters: (p) => this.parameter(p),
+        parameters: (p) => this.pathStub(p) ?? this.parameter(p),
         requestBodies: (b) => this.body(b),
         headers: (h) => this.parameter(h),
         callbacks: (cb) => (isNode(cb) ? this.pathItems(cb) : cb),
@@ -351,6 +363,36 @@ class Pruner {
     }
     return out;
   }
+}
+
+/**
+ * The path parameters pruneSpec() cuts to their names, one entry per name with
+ * where it's used ("GET /v1/voices/{voice_id}"), so the build can say so once.
+ */
+export function hiddenPathParams(raw, hideExtensions) {
+  if (!hideExtensions.length || !isNode(raw)) return [];
+  const pruner = new Pruner(raw, hideExtensions);
+  const found = new Map();
+  const visit = (list, where) => {
+    for (const p of Array.isArray(list) ? list : []) {
+      const stub = pruner.pathStub(p);
+      if (!stub) continue;
+      if (!found.has(stub.name)) found.set(stub.name, []);
+      const at = found.get(stub.name);
+      if (!at.includes(where)) at.push(where);
+    }
+  };
+  for (const key of ["paths", "webhooks", "x-webhooks"]) {
+    for (const [route, item] of Object.entries(isNode(raw[key]) ? raw[key] : {})) {
+      if (!isNode(item) || pruner.refGone(item)) continue;
+      for (const m of METHODS) {
+        if (!isNode(item[m]) || pruner.ownFlag(item[m])) continue;
+        visit(item.parameters, `${m.toUpperCase()} ${route}`);
+        visit(item[m].parameters, `${m.toUpperCase()} ${route}`);
+      }
+    }
+  }
+  return [...found].map(([name, where]) => ({ name, where }));
 }
 
 export function pruneSpec (raw, hideExtensions) {

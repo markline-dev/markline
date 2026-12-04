@@ -203,7 +203,10 @@ document too: `x-internal` and `x-hidden` by default, or the list in
   with them. In 3.0, a message another visible operation also uses stays;
 - **a message**, or one kind in a payload `oneOf`, and that message is left out;
 - **a field** in a payload, the query or the headers, and it's left out of the
-  tables and of every example. A path parameter stays, since the URL needs it.
+  tables and of every example;
+- **a channel parameter**, or its schema. The address needs it, so it stays,
+  but by name only: its description and schema are left out, and the build
+  says so once.
 
 A flag beside a `$ref` hides that use only; the same schema stays wherever it's
 used without one. Hidden channels, operations and messages are removed before

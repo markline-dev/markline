@@ -1,3 +1,5 @@
+import { hiddenPathParams } from "./openapi-prune.mjs";
+
 const METHODS = ["get", "post", "put", "patch", "delete", "options", "head"];
 
 // Plain-JS mirror of lib/openapi-tag-config.ts for the build script, which
@@ -379,14 +381,23 @@ export function apiSearchRecords(spec, api, toPlainText = (s) => s) {
  *  `extrasOf(versionId, spec)` gives what that version's AsyncAPI document adds (undefined for the default);
  *  `quiet(spec)` marks a version that would only repeat the api.tags and section checks (no spec of its own). */
 export function specWarnings(spec, cfg, readVersion, extrasOf = () => NO_EXTRAS, quiet = () => false) {
-  const out = [...resourcePlan(spec, cfg?.api, extrasOf(undefined, spec)).warnings];
+  const exts = cfg?.api?.hideExtensions ?? DEFAULT_HIDE_EXTENSIONS;
+  const out = [...resourcePlan(spec, cfg?.api, extrasOf(undefined, spec)).warnings, ...pathParamWarnings(spec, exts)];
   for (const v of (Array.isArray(cfg?.versions) ? cfg.versions : []).slice(1)) {
     const versioned = readVersion(v.id);
     if (!versioned) continue;
     const { warnings } = resourcePlan(versioned, cfg.api, extrasOf(v.id, versioned), { configChecks: !quiet(versioned) });
-    for (const w of warnings) out.push(w.replace("[markline]", `[markline] (version ${v.id})`));
+    for (const w of [...warnings, ...pathParamWarnings(versioned, exts)]) out.push(w.replace("[markline]", `[markline] (version ${v.id})`));
   }
   return out;
+}
+
+/** One line per hidden path parameter: it's kept by name, as the URL needs it. */
+export function pathParamWarnings(spec, exts) {
+  return hiddenPathParams(spec, exts).map(({ name, where }) => {
+    const at = where.length === 1 ? where[0] : `${where[0]} and ${where.length - 1} more`;
+    return `[markline] path parameter "${name}" (${at}) is hidden, but the URL needs it: it's shown by name only, without its description, schema or example.`;
+  });
 }
 
 /**

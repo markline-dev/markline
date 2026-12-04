@@ -5,6 +5,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
 ## Unreleased
 
 ### Added
+- **Very long examples are cut to their first lines.** A code card whose example
+  is over 1,000 lines shows its first 1,000 and says how many there are; Show
+  all puts the rest in (and makes it findable in the page), and Copy, Expand and
+  Copy for LLM still give all of it.
 - **WebSocket channels in search and the LLM files.** Each channel is a search
   result that opens its section; `llms.txt` lists the channels and
   `llms-full.txt` describes them (URL, parameters, messages).
@@ -92,6 +96,13 @@ All notable changes to `@markline/markline` and `@markline/create`.
 - **Line numbers in the Expand dialog.** Copy still copies only the code.
 
 ### Changed
+- **One rule for every link.** A link to a `javascript:`, `data:`,
+  `vbscript:` or `file:` URL is shown as its text. That covers Markdown, an
+  `<a>`, a card, link-list item, path, bento card, feature or button, and API
+  reference descriptions and overlays. In `markline.json` such a link is left
+  out, and llms.txt leaves it out too. `markline dev` and `markline build`
+  name it by file or config key. Every other link (`tel:`, `vscode:`, …) works
+  as written, step titles and API reference descriptions included.
 - **Every tab and accordion is in the page,** hidden while it isn't showing,
   so search engines see all of it. Tabs have tab and tabpanel roles, and the
   arrow keys move between them.
@@ -164,6 +175,8 @@ All notable changes to `@markline/markline` and `@markline/create`.
   when shorter still; the icon keeps its size, and a long label is what
   gives way. The sidebar's Ask button uses `ai.label`, as the API
   reference's does, and takes at most half the row.
+- **WebSocket message previews in light mode** read as quiet text again, not
+  dark inline-code chips.
 - **"On this page" follows the tab you're on.** It listed the first tab's
   headings only, and kept them after you switched tabs. A link to a heading
   in another tab, or in a closed accordion, now opens it, and find-in-page can

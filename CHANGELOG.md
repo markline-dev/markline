@@ -97,6 +97,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
   the method in the sidebar, the endpoint list and the operation's own line, for
   a 2xx `text/event-stream` response (even beside JSON) or `x-fern-streaming`.
 - **Line numbers in the Expand dialog.** Copy still copies only the code.
+- **YAML AsyncAPI documents.** `api/asyncapi.yaml` or `api/asyncapi.yml` (or a
+  YAML `api.asyncapi.file`) is read like `asyncapi.json`: as plain data, with
+  aliases capped and repeated keys refused, and a broken one named with its
+  line. `yaml` is now a direct dependency, at the version already installed.
 
 ### Changed
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI

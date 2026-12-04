@@ -13,6 +13,7 @@ export type ChannelExtras = {
 };
 
 export function asyncApiFile(dir: string, api: unknown): string;
+export function missingFileWarnings(dir: string, api: unknown): string[];
 export function isStandIn(spec: unknown): boolean;
 export function readApiSpec(dir: string, api: unknown): unknown | null;
 export function channelExtras(

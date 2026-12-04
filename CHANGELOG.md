@@ -179,6 +179,12 @@ All notable changes to `@markline/markline` and `@markline/create`.
   header's picker.
 
 ### Fixed
+- **The sidebar's search box fits beside "Ask AI".** In a 240–256px sidebar
+  the magnifier shrank to nothing and the ⌘K hint was cut off at the edge.
+  The box now says "Search" when it's short of room and drops the ⌘K hint
+  when shorter still; the icon keeps its size, and a long label is what
+  gives way. The sidebar's Ask button uses `ai.label`, as the API
+  reference's does, and takes at most half the row.
 - **AsyncAPI tags written as `$ref`** (3.0's `components/tags`, on a channel or
   operation) are read by the name they point at, so such a channel now joins
   the page that tag names (an OpenAPI resource of that name, say) instead of

@@ -42,11 +42,20 @@ export function channelRecords(
 ): { url: string; title: string; content: string; meta: string }[];
 /** Example lines llms-full.txt shows before cutting. */
 export const LLMS_EXAMPLE_LINES: number;
-/** Fields a list in llms-full.txt shows before "… and N more fields on the page". */
+/** Items a list in llms-full.txt shows before "And N more on the page." */
 export const LLMS_FIELDS: number;
+/** Message names listed for a channel llms-full.txt's budget ran out in. */
+export const LLMS_NAMES: number;
 /** Bytes of llms-full.txt's channel section printed in full; later channels are links only. */
 export const LLMS_CHANNEL_BUDGET: number;
-export function channelLlms(dir: string, spec: unknown, api: unknown, abs?: (url: string) => string): { index: string; full: string };
+export function channelLlms(
+  dir: string,
+  spec: unknown,
+  api: unknown,
+  abs?: (url: string) => string,
+  /** For tests: the section's budget in bytes (LLMS_CHANNEL_BUDGET by default). */
+  limits?: { budget: number },
+): { index: string; full: string };
 export function asyncApiReport(
   dir: string,
   spec: unknown,

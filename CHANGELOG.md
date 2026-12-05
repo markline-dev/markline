@@ -181,12 +181,18 @@ All notable changes to `@markline/markline` and `@markline/create`.
   and picking it did nothing. With two or more it shows each version's `label`
   from config, and opens the same page in the version you pick, like the
   header's picker.
+- **`llms-full.txt`'s WebSocket channels section is kept short.** A message
+  whose fields and example match an earlier one's links to it instead of
+  repeating them; field and parameter lists stop at 30 and examples at 20 lines
+  (from 40); and past about 250 KB the rest of that channel's messages are
+  listed by name, and the remaining channels with links only.
 - **A hidden path parameter is shown by name only.** A path parameter that
   `api.hideExtensions` hides (flagged itself, beside its `$ref`, on the `$ref`'s
-  target, or by its schema) used to keep its description and example, as the URL needs it. Now
-  it keeps only its name, still required: no description, schema, example or
-  allowed values on the page, in samples, Try it or the llms files. The same
-  goes for an AsyncAPI channel parameter. The build says which, once each.
+  target, or by its schema) used to keep its description and example, as the
+  URL needs it. Now it keeps only its name, still required: no description,
+  schema, example or allowed values on the page, in samples, Try it or the
+  llms files. The same goes for an AsyncAPI channel parameter. The build says
+  which, once each.
 
 ### Fixed
 - **The sidebar's search box fits beside "Ask AI".** In a 240–256px sidebar

@@ -167,7 +167,7 @@ test("normalize drops hidden operations, path items, parameters, events and webh
   const doc = normalize(spec, { hideExtensions: EXTS });
   assert.deepEqual(Object.keys(doc.operationsById), ["open", "withBody"]);
   assert.deepEqual(doc.operationsById.open.parameters.query.map((p) => p.name), ["q_ok"]);
-  assert.deepEqual(doc.operationsById.open.parameters.path.map((p) => p.name), ["id"], "a path parameter stays: the URL needs it");
+  assert.deepEqual(doc.operationsById.open.parameters.path.map((p) => p.name), ["id"], "a path parameter stays, by name: the URL needs it");
   assert.deepEqual(doc.webhooks.map((w) => w.name), ["okHook"]);
   assert.deepEqual(doc.operationsById.withBody.events.map((e) => e.name), ["shown", "cbKept"]);
 });
@@ -298,19 +298,21 @@ test("odd specs neither crash nor loop", () => {
   assert.deepEqual(resolveSchema(ref("LoopA"), pruned), { type: "object", description: "(recursive)" });
 });
 
-test("a hidden path parameter in components stays, since the URL needs it", () => {
+test("a hidden path parameter in components is cut to its name, since the URL needs it", () => {
   const raw = {
     paths: { "/items/{id}": { get: op("item", { parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Q" }] }) } },
     components: {
       parameters: {
         Id: { name: "id", in: "path", required: true, "x-internal": true, schema: { type: "string" } },
         Q: { name: "q", in: "query", "x-internal": true, schema: { type: "string" } },
+        Lone: { name: "lone", in: "path", required: true, "x-internal": true, description: "d" },
       },
     },
   };
   const out = pruneSpec(raw, EXTS) as any;
-  assert.deepEqual(out.paths["/items/{id}"].get.parameters, [{ $ref: "#/components/parameters/Id" }]);
-  assert.ok(out.components.parameters.Id);
+  assert.deepEqual(out.paths["/items/{id}"].get.parameters, [{ name: "id", in: "path", required: true }]);
+  // Every use of Id became a stub, so nothing points at it and it goes; one no use names stays, cut.
+  assert.deepEqual(out.components.parameters, { Lone: { name: "lone", in: "path", required: true } });
 });
 
 test("a callback flagged on itself, or through its $ref, is gone with the event it would list", () => {

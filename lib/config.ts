@@ -503,7 +503,8 @@ export type MarklineConfig = {
   name: string;
   /**
    * The site's language, as a language code ("es", "pt-BR"): the pages'
-   * `<html lang>`. Defaults to the first locale's id, or "en".
+   * `<html lang>`. Defaults to the first locale's id, or "en". Ignored when
+   * there are several locales: each page then takes its locale's id.
    */
   lang?: string;
   layout: LayoutConfig;

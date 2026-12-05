@@ -181,6 +181,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   and picking it did nothing. With two or more it shows each version's `label`
   from config, and opens the same page in the version you pick, like the
   header's picker.
+- **`llms-full.txt`'s WebSocket channels section is kept short.** A message
+  whose fields and example match an earlier one's links to it instead of
+  repeating them; field and parameter lists stop at 30 and examples at 20 lines
+  (from 40); and past about 250 KB the rest of that channel's messages are
+  listed by name, and the remaining channels with links only.
 
 ### Fixed
 - **The sidebar's search box fits beside "Ask AI".** In a 240–256px sidebar

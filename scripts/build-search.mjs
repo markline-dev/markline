@@ -10,8 +10,17 @@ import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
 import * as pagefind from "pagefind";
-import { orderedResourceTags } from "./openapi-order.mjs";
+import { apiIndexLines, apiSearchRecords, resourcePages, specWarnings } from "./openapi-order.mjs";
+import { asyncApiReport, channelExtras, channelLlms, channelRecords, isStandIn, missingFileWarnings, readApiSpec } from "./asyncapi-build.mjs";
 import { searchGroups, searchTrails } from "./search-groups.mjs";
+import { markdownPath, mdxToMarkdown, pageMarkdown, sectionIds, sectionIndex } from "./llms.mjs";
+import { removeGeneratedFiles, writeManifest } from "./generated-files.mjs";
+import { siteFiles } from "./site-files.mjs";
+import { hrefAsPath, pathHref } from "./url-path.mjs";
+import { safeHref } from "./safe-href.mjs";
+import { CHANGELOG_PER_PAGE, clashMessage, exportClashes } from "./export-names.mjs";
+import { writeGithubStats } from "./github-stats.mjs";
+import { contentRootFrom } from "./content-root.mjs";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -40,9 +49,7 @@ function resolveContentEnv() {
 }
 
 function contentRoot() {
-  const c = resolveContentEnv();
-  if (c && c.length > 0) return path.isAbsolute(c) ? c : path.join(process.cwd(), c);
-  return path.join(process.cwd(), "content");
+  return contentRootFrom(resolveContentEnv());
 }
 
 /** Strip MDX/markdown down to indexable plain text. */
@@ -61,13 +68,16 @@ function toPlainText(md) {
     .trim();
 }
 
-function walk(dir) {
+function walk(dir, parents = []) {
   if (!fs.existsSync(dir)) return [];
+  const real = fs.realpathSync(dir);
+  if (parents.includes(real)) return []; // a link back up the tree
   const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(p));
-    else if (entry.isFile() && entry.name.endsWith(".mdx")) out.push(p);
+  for (const name of fs.readdirSync(dir)) {
+    const p = path.join(dir, name);
+    const stat = fs.statSync(p, { throwIfNoEntry: false }); // follows links, as lib/docs.ts does
+    if (stat?.isDirectory()) out.push(...walk(p, [...parents, real]));
+    else if (stat?.isFile() && name.endsWith(".mdx")) out.push(p);
   }
   return out;
 }
@@ -75,7 +85,7 @@ function walk(dir) {
 function slugToUrl(root, file) {
   const rel = path.relative(root, file).replace(/\.mdx$/, "");
   if (rel === "index") return "/";
-  const parts = rel.split(path.sep);
+  const parts = rel.split(path.sep).map((p) => p.normalize("NFC")); // as lib/docs.ts slugFromFile
   const trimmed = parts[parts.length - 1] === "index" ? parts.slice(0, -1) : parts;
   return "/" + trimmed.join("/");
 }
@@ -108,31 +118,29 @@ function contentPrefixIds(root) {
   }
 }
 
-function slugifyOpId(method, pathStr) {
-  return `${method}_${pathStr.replace(/[^a-zA-Z0-9]+/g, "_")}`.replace(/^_+|_+$/g, "");
-}
-
 function apiRecords(root) {
-  const specFile = path.join(root, "api", "openapi.json");
-  if (!fs.existsSync(specFile)) return [];
-  const spec = JSON.parse(fs.readFileSync(specFile, "utf8"));
-  const records = [];
-  const methods = ["get", "post", "put", "patch", "delete", "options", "head"];
-  for (const [pathStr, item] of Object.entries(spec.paths ?? {})) {
-    for (const method of methods) {
-      const op = item[method];
-      if (!op) continue;
-      const operationId = op.operationId ?? slugifyOpId(method, pathStr);
-      const title = op.summary ?? operationId;
-      const content = toPlainText(
-        [op.summary, op.description, `${method.toUpperCase()} ${pathStr}`, (op.tags ?? []).join(" ")]
-          .filter(Boolean)
-          .join(" "),
-      );
-      records.push({ url: `/api-reference/${operationId}`, title, content, meta: "API reference" });
-    }
+  const cfg = loadJsonConfig(root);
+  const api = cfg.api;
+  // A folder with only an AsyncAPI document reads as a spec with no operations.
+  const spec = readApiSpec(root, api);
+  if (!spec) {
+    // No reference at all: still say when api.asyncapi.file names a file that isn't there.
+    for (const w of missingFileWarnings(root, api)) console.warn(w);
+    return [];
   }
-  return records;
+  // The one place a build prints these; page workers would each repeat them.
+  const readVersion = (id) => readApiSpec(path.join(root, id), api);
+  const extrasOf = (id, s) => channelExtras(id ? path.join(root, id) : root, s, api).extras;
+  for (const w of specWarnings(spec, cfg, readVersion, extrasOf, isStandIn)) console.warn(w);
+  // And the AsyncAPI documents' beside them, version by version.
+  for (const w of asyncApiReport(root, spec, api).warnings) console.warn(w);
+  for (const v of (Array.isArray(cfg.versions) ? cfg.versions : []).slice(1)) {
+    const versioned = readVersion(v.id);
+    if (!versioned) continue;
+    for (const w of asyncApiReport(path.join(root, v.id), versioned, api).warnings) console.warn(w.replace("[markline]", `[markline] (version ${v.id})`));
+  }
+  // Operations, then WebSocket channels, each linking to its id on its resource's page.
+  return [...apiSearchRecords(spec, api, toPlainText), ...channelRecords(root, spec, api, toPlainText)];
 }
 
 /* ── Changelog ──────────────────────────────────────────────────────────────
@@ -255,24 +263,17 @@ function loadJsonConfig(root) {
   }
 }
 
-/** MDX body → portable Markdown: drop import/export lines, collapse blank runs.
- *  (Authored components like <Note> stay — they read fine as context.) */
-function mdxToMarkdown(md) {
-  return md
-    .replace(/^\s*import\s.*$/gm, "")
-    .replace(/^\s*export\s.*$/gm, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-function docPagesForLlms(root) {
-  const docsDir = path.join(root, "docs");
+/** Docs by URL. `versionId` reads a version's or locale's docs instead. */
+function docPagesForLlms(root, versionId) {
+  const docsDir = versionId ? path.join(root, versionId, "docs") : path.join(root, "docs");
   const map = new Map();
   for (const file of walk(docsDir)) {
     const { data, content } = matter(fs.readFileSync(file, "utf8"));
-    const url = slugToUrl(docsDir, file);
+    const rel = slugToUrl(docsDir, file);
+    const url = versionId ? `/${versionId}${rel === "/" ? "" : rel}` : rel;
     map.set(url, {
       url,
+      source: path.relative(root, file),
       title: String(data.title ?? url),
       lede: data.lede ? String(data.lede).trim() : "",
       body: mdxToMarkdown(content),
@@ -284,27 +285,27 @@ function docPagesForLlms(root) {
 
 /** Unique OpenAPI tags → resource-page links (the reference is per-tag). */
 function apiResources(root) {
-  const specFile = path.join(root, "api", "openapi.json");
-  if (!fs.existsSync(specFile)) return [];
-  const spec = JSON.parse(fs.readFileSync(specFile, "utf8"));
-  const descriptions = new Map();
-  const labels = new Map(); // `x-displayName` (Redoc convention) wins over the derived title
-  for (const t of spec.tags ?? []) {
-    descriptions.set(t.name, t.description ? String(t.description).split("\n")[0].trim() : "");
-    const label = typeof t["x-displayName"] === "string" ? t["x-displayName"].trim() : "";
-    if (label) labels.set(t.name, label);
-  }
-  const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  const pretty = (s) =>
-    String(s).split("/").pop()
-      .replace(/[-_]/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-      .split(/\s+/).filter(Boolean)
-      .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ");
-  return orderedResourceTags(spec).map((name) => ({
-    url: `/api-reference/${slug(name)}`,
-    title: labels.get(name) ?? pretty(name),
-    desc: descriptions.get(name) ?? "",
+  const api = loadJsonConfig(root).api;
+  const spec = readApiSpec(root, api);
+  if (!spec) return [];
+  // With the WebSockets page when some AsyncAPI channel joins no resource, in its place and section.
+  const pages = resourcePages(spec, api, channelExtras(root, spec, api).extras);
+  return pages.map((page) => ({
+    url: `/api-reference/${page.slug}`,
+    title: page.title,
+    desc: page.description ? String(page.description).split("\n")[0].trim() : "",
+    section: page.section,
   }));
+}
+
+/** Whether a nav path that isn't a default-version page still leads somewhere: a
+ *  changelog or API page, or a page in another version or language. */
+function isBuiltRoute(root, href) {
+  const [first, ...rest] = href.split(/[#?]/)[0].split("/").filter(Boolean);
+  if (first === "changelog" || first === "api-reference") return true;
+  const inDocs = (docs, parts) =>
+    fs.existsSync(`${path.join(docs, ...parts)}.mdx`) || fs.existsSync(path.join(docs, ...parts, "index.mdx"));
+  return inDocs(path.join(root, "docs"), [first, ...rest]) || inDocs(path.join(root, first, "docs"), rest);
 }
 
 function writeLlms(root) {
@@ -312,9 +313,10 @@ function writeLlms(root) {
   const name = cfg.name ?? cfg.seo?.title ?? "Documentation";
   const desc = cfg.seo?.description ?? cfg.description ?? "";
   const base = String(cfg.seo?.metadataBase ?? process.env.MARKLINE_SITE_URL ?? "").replace(/\/$/, "");
-  const abs = (u) => (base ? base + u : u);
+  const abs = (u) => (base ? base + pathHref(u) : pathHref(u));
 
   const docMap = docPagesForLlms(root);
+  const out = generatedFiles(name);
 
   // Order docs by the nav groups of every content tab (an OpenAPI tab has no
   // groups of its own). Walking only the first one dropped the pages of any
@@ -331,24 +333,35 @@ function writeLlms(root) {
     for (const g of tab.groups ?? []) {
       const pages = [];
       // Sidebar items can nest (`pages` inside a page); list them depth first,
-      // in sidebar order. Folders with no `href` contribute only their children.
-      const flatten = (items) => (items ?? []).flatMap((p) => [...(p.href ? [p] : []), ...flatten(p.pages)]);
+      // in sidebar order. Folders with no `href` contribute only their children,
+      // as do links the site leaves out (lib/config.ts dropUnsafeLinks).
+      const flatten = (items) => (items ?? []).flatMap((p) => [...(safeHref(p.href) ? [p] : []), ...flatten(p.pages)]);
       for (const p of flatten(g.pages)) {
-        const d = docMap.get(p.href);
-        used.add(p.href);
+        const href = hrefAsPath(p.href).replace(/(^|\/)index$/, "") || "/"; // as lib/config.ts does
+        const d = docMap.get(href);
+        used.add(href);
+        if (!d && href.startsWith("/") && !isBuiltRoute(root, href)) {
+          console.warn(`[markline] navigation links to ${href}, which isn't a page.`);
+        }
         if (d && d.layout === "landing") continue;
-        pages.push({ title: p.label ?? d?.title ?? p.href, url: p.href, lede: d?.lede ?? "" });
+        pages.push({ title: p.label ?? d?.title ?? href, url: href, lede: d?.lede ?? "" });
       }
       if (pages.length) sections.push({ group: qualify ? `${tab.label} · ${g.group}` : g.group, pages });
     }
   }
   const leftover = [...docMap.values()].filter((d) => !used.has(d.url) && d.layout !== "landing");
   const apis = apiResources(root);
+  const apiSpec = readApiSpec(root, cfg.api);
+  const channels = apiSpec ? channelLlms(root, apiSpec, cfg.api, abs) : { index: "", full: "" };
 
   // ---- llms.txt (index) ----
   let idx = `# ${name}\n\n`;
   if (desc) idx += `> ${desc}\n\n`;
   idx += `This index lists the documentation. The full text of every page concatenated into one file is available at [llms-full.txt](${abs("/llms-full.txt")}).\n\n`;
+  const sectionDocs = [...docMap.values()];
+  const sectionList = sectionIds(sectionDocs).filter((id) => sectionIndex(cfg, sectionDocs, id));
+  if (process.env.MARKLINE_EXPORT === "1") refuseExportClashes(root, sectionList);
+  idx += `Add \`.md\` to any page's URL for its Markdown${sectionList.length ? `, and \`/llms.txt\` to a section's URL (such as [/${sectionList[0]}/llms.txt](${abs(`/${sectionList[0]}/llms.txt`)})) for an index of that section` : ""}.\n\n`;
   for (const s of sections) {
     idx += `## ${s.group}\n\n`;
     for (const p of s.pages) idx += `- [${p.title}](${abs(p.url)})${p.lede ? `: ${p.lede}` : ""}\n`;
@@ -362,7 +375,8 @@ function writeLlms(root) {
   if (apis.length) {
     idx += `## API reference\n\n`;
     idx += `- [API reference](${abs("/api-reference")}): interactive OpenAPI reference\n`;
-    for (const a of apis) idx += `- [${a.title}](${abs(a.url)})${a.desc ? `: ${a.desc}` : ""}\n`;
+    idx += apiIndexLines(apis, abs);
+    idx += channels.index;
     idx += "\n";
   }
 
@@ -378,11 +392,10 @@ function writeLlms(root) {
     if (d.lede) full += `${d.lede}\n\n`;
     full += `${d.body}\n`;
   }
+  full += channels.full;
 
-  const pub = path.join(process.cwd(), "public");
-  fs.mkdirSync(pub, { recursive: true });
-  fs.writeFileSync(path.join(pub, "llms.txt"), `${idx.trim()}\n`);
-  fs.writeFileSync(path.join(pub, "llms-full.txt"), `${full.trim().replace(/\n{3,}/g, "\n\n")}\n`);
+  out.write("llms.txt", `${idx.trim()}\n`, { say: true });
+  out.write("llms-full.txt", `${full.trim().replace(/\n{3,}/g, "\n\n")}\n`, { say: true });
 
   // ---- sitemap.xml + robots.txt ----
   // Written as static files (like llms.txt) so they survive `output: export`,
@@ -401,19 +414,110 @@ function writeLlms(root) {
   }
   if (base) {
     const urls = [...pages]
-      .map((u) => `  <url>\n    <loc>${xmlEsc(base + u)}</loc>\n    <changefreq>weekly</changefreq>\n  </url>`)
+      .map((u) => `  <url>\n    <loc>${xmlEsc(base + pathHref(u))}</loc>\n    <changefreq>weekly</changefreq>\n  </url>`)
       .join("\n");
-    fs.writeFileSync(
-      path.join(pub, "sitemap.xml"),
+    out.write(
+      "sitemap.xml",
       `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,
+      { say: true },
     );
   }
-  fs.writeFileSync(
-    path.join(pub, "robots.txt"),
-    `User-agent: *\nAllow: /\n${base ? `\nSitemap: ${base}/sitemap.xml\n` : ""}`,
-  );
+  out.write("robots.txt", `User-agent: *\nAllow: /\n${base ? `\nSitemap: ${base}/sitemap.xml\n` : ""}`, { say: true });
   const docCount = sections.reduce((n, s) => n + s.pages.length, 0) + leftover.length;
   console.log(`[markline] llms.txt (${docCount} docs, ${apis.length} API resources) + llms-full.txt -> public/`);
+
+  writeMarkdownFiles(root, cfg, { name, abs }, sectionList, out);
+  out.finish();
+}
+
+/**
+ * A static export writes each page's payload as <url>.txt, so a page named like
+ * a .txt file the site serves (llms.txt, robots.txt, a section's llms.txt, one
+ * in public/) would replace it. Stop the export and name every such page.
+ */
+function refuseExportClashes(root, sectionList) {
+  const docs = [
+    ...docPagesForLlms(root).values(),
+    ...contentPrefixIds(root).flatMap((id) => [...docPagesForLlms(root, id).values()]),
+  ];
+  const changelog = changelogEntries(root);
+  const pages = [
+    ...docs.map((d) => ({ url: d.url, source: d.source })),
+    ...(changelog.length ? [{ url: "/changelog" }, ...changelog.map((e) => ({ url: e.url }))] : []),
+    ...Array.from({ length: Math.max(0, Math.ceil(changelog.length / CHANGELOG_PER_PAGE) - 1) }, (_, i) => ({ url: `/changelog/page/${i + 2}` })),
+    ...apiResources(root).map((a) => ({ url: a.url })),
+  ];
+  const site = process.env.MARKLINE_SITE_PUBLIC ? path.resolve(process.env.MARKLINE_SITE_PUBLIC) : path.join(process.cwd(), "public");
+  const own = [];
+  // A Dirent doesn't follow links, so a linked folder in public/ isn't looked in.
+  const walkTxt = (dir, rel = "") => {
+    if (!fs.existsSync(dir)) return; // no public/ (or no such folder)
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walkTxt(path.join(dir, e.name), r);
+      else if (e.name.toLowerCase().endsWith(".txt")) own.push(r);
+    }
+  };
+  walkTxt(site);
+  const files = ["llms.txt", "llms-full.txt", "robots.txt", ...sectionList.map((id) => `${id}/llms.txt`), ...own];
+  const clashes = exportClashes(pages, files);
+  if (clashes.length) {
+    console.error(clashMessage(clashes));
+    process.exit(1);
+  }
+}
+
+/**
+ * Writes the files the build generates into public/, never over the site's own
+ * (scripts/site-files.mjs). The last build's are removed first, by the manifest
+ * that lists them, which `finish` writes for this build's.
+ */
+function generatedFiles(name) {
+  const appPublic = path.join(process.cwd(), "public");
+  removeGeneratedFiles(process.cwd());
+  const site = process.env.MARKLINE_SITE_PUBLIC;
+  const owned = siteFiles({ appPublic, sitePublic: site ? path.resolve(site) : undefined, name });
+  const written = [];
+  return {
+    written,
+    /** `say`: log it when the site's own file is kept. */
+    write(rel, text, { say = false } = {}) {
+      if (owned(rel, text)) {
+        if (say) console.log(`[markline] public/${rel} is the site's own; not generating it.`);
+        return;
+      }
+      const file = path.join(appPublic, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      written.push(rel);
+    },
+    finish() {
+      writeManifest(process.cwd(), written);
+    },
+  };
+}
+
+/* ── <page>.md and <section>/llms.txt ──────────────────────────────────────
+   Each page's Markdown at its URL plus `.md`, and an llms.txt per top-level
+   folder, written into public/ so they're plain files on any host. Their
+   paths depend on the content; generatedFiles keeps them in its manifest and
+   never writes over the site's own. */
+
+function writeMarkdownFiles(root, cfg, opts, sectionList, out) {
+  const before = out.written.length;
+  const docs = [...docPagesForLlms(root).values()];
+  const variants = contentPrefixIds(root).flatMap((id) => [...docPagesForLlms(root, id).values()]);
+  for (const d of [...docs, ...variants]) {
+    if (d.layout === "landing") continue;
+    // With entries, /changelog is them; its .mdx is only the intro.
+    if (d.url === "/changelog" && changelogEntries(root).length) continue;
+    out.write(markdownPath(d.url).slice(1), pageMarkdown(d));
+  }
+  for (const id of sectionList) out.write(`${id}/llms.txt`, sectionIndex(cfg, docs, id, opts));
+
+  const written = out.written.slice(before);
+  const pages = written.filter((f) => f.endsWith(".md")).length;
+  console.log(`[markline] ${pages} page .md files + ${written.length - pages} section llms.txt -> public/`);
 }
 
 /* ── ai-suggestions.json ───────────────────────────────────────────────────
@@ -555,7 +659,7 @@ async function main() {
   for (const r of records) {
     const group = groupOf(r);
     await index.addCustomRecord({
-      url: r.url,
+      url: pathHref(r.url),
       content: `${r.title}. ${r.content}`,
       language: "en",
       meta: { title: r.title, ...((r.meta ?? trails.get(r.url) ?? group) ? { section: r.meta ?? trails.get(r.url) ?? group } : {}) },
@@ -575,6 +679,7 @@ async function main() {
   writeLlms(root);
   await writeChangelogFeed(root);
   await writeAiSuggestions(root);
+  await writeGithubStats({ config: loadJsonConfig(root), docsDir: path.join(root, "docs") });
 }
 
 main().catch((err) => {

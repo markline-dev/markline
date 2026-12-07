@@ -1,5 +1,6 @@
-import type { OpenAPIDoc, OpenAPIOperation } from "@/lib/openapi";
+import type { JSONSchema, OpenAPIDoc, OpenAPIOperation } from "@/lib/openapi";
 import { resolveSchema } from "@/lib/openapi";
+import { normalizeField } from "@/lib/openapi-schema";
 import { curlSample, responseSampleJson } from "@/lib/openapi-samples";
 import { loadConfig, playgroundMode } from "@/lib/config";
 import { buildPlaygroundSpec, sampleParam } from "@/lib/playground-spec";
@@ -7,9 +8,10 @@ import { MethodBadge } from "./method-badge";
 import { EndpointPath } from "./endpoint-path";
 import { SchemaTable, ParamRow } from "./schema-table";
 import { mdToHtml } from "@/lib/md-desc";
+import { describeMediaType, isJsonMediaType } from "@/lib/openapi-media";
 import { RequestPanel, ResponsePanel } from "./code-panel";
 import {
-  PlaygroundProvider, RequestConsole, ParamInput, AuthInput, BodyEditor,
+  PlaygroundProvider, RequestConsole, ParamInput, AuthInput, BodyEditor, FileInput,
 } from "./playground";
 
 type Crumb = { label: string; href?: string };
@@ -31,6 +33,7 @@ export function ApiOperationPage({
   /** Route base for the explorer's endpoint switcher ("/api-reference[/<id>]"). */
   base?: string;
 }) {
+  const resolved = (schema?: JSONSchema) => (schema ? resolveSchema(schema, root) : undefined);
   const reqSchema = op.requestBody?.schema ? resolveSchema(op.requestBody.schema, root) : undefined;
   const cfg = loadConfig();
   const mode = playgroundMode(cfg.api);
@@ -45,7 +48,9 @@ export function ApiOperationPage({
       ? JSON.stringify(r.example, null, 2)
       : r.schema
         ? responseSampleJson(resolveSchema(r.schema, root), root)
-        : "",
+        : r.contentType && !isJsonMediaType(r.contentType)
+          ? describeMediaType(r.contentType)
+          : "",
   }));
 
   const page = (
@@ -66,7 +71,10 @@ export function ApiOperationPage({
           </nav>
         )}
 
-        <h1 className="api-title">{op.summary ?? op.operationId}</h1>
+        <h1 className="api-title">
+          {op.summary ?? op.operationId}
+          {op.deprecated && <span className="ml-param-deprecated api-title-dep">Deprecated</span>}
+        </h1>
         {op.description && (
           <div className="api-desc" dangerouslySetInnerHTML={{ __html: mdToHtml(op.description) }} />
         )}
@@ -95,7 +103,7 @@ export function ApiOperationPage({
                   location="header"
                   required
                   schema={{ type: "string" }}
-                  control={showInline ? <ParamInput location="header" name={ak.name} /> : undefined}
+                  control={showInline ? <ParamInput location="header" name={ak.name} secret /> : undefined}
                 />
               ))}
             </Section>
@@ -123,10 +131,11 @@ export function ApiOperationPage({
               <ParamRow
                 key={p.name}
                 name={p.name}
-                schema={p.schema}
+                schema={resolved(p.schema)}
+                deprecated={p.deprecated}
                 required={p.required ?? true}
                 description={p.description}
-                control={showInline ? <ParamInput location="path" name={p.name} sample={sampleParam(p.schema)} /> : undefined}
+                control={showInline ? <ParamInput location="path" name={p.name} sample={sampleParam(normalizeField(resolved(p.schema)).schema)} /> : undefined}
               />
             ))}
           </Section>
@@ -138,10 +147,20 @@ export function ApiOperationPage({
               <ParamRow
                 key={p.name}
                 name={p.name}
-                schema={p.schema}
+                schema={resolved(p.schema)}
+                deprecated={p.deprecated}
                 required={p.required}
                 description={p.description}
-                control={showInline ? <ParamInput location="query" name={p.name} sample={sampleParam(p.schema)} /> : undefined}
+                control={
+                  showInline ? (
+                    <ParamInput
+                      location="query"
+                      name={p.name}
+                      sample={sampleParam(normalizeField(resolved(p.schema)).schema)}
+                      secret={playgroundSpec?.apiKeyQuery?.includes(p.name)}
+                    />
+                  ) : undefined
+                }
               />
             ))}
           </Section>
@@ -153,10 +172,11 @@ export function ApiOperationPage({
               <ParamRow
                 key={p.name}
                 name={p.name}
-                schema={p.schema}
+                schema={resolved(p.schema)}
+                deprecated={p.deprecated}
                 required={p.required}
                 description={p.description}
-                control={showInline ? <ParamInput location="header" name={p.name} sample={sampleParam(p.schema)} /> : undefined}
+                control={showInline ? <ParamInput location="header" name={p.name} sample={sampleParam(normalizeField(resolved(p.schema)).schema)} /> : undefined}
               />
             ))}
           </Section>
@@ -164,8 +184,15 @@ export function ApiOperationPage({
 
         {reqSchema && (
           <Section id="body" title="Body">
-            <p className="api-body-type">application/json</p>
+            <p className="api-body-type">{op.requestBody?.contentType ?? "application/json"}</p>
             {showInline && <BodyEditor />}
+            {showInline &&
+              playgroundSpec?.bodyFiles?.map((f) => (
+                <label key={f.name} className="ml-pg-field">
+                  <span className="ml-pg-field-label">{f.name}</span>
+                  <FileInput name={f.name} />
+                </label>
+              ))}
             <SchemaTable schema={reqSchema} />
           </Section>
         )}
@@ -180,6 +207,9 @@ export function ApiOperationPage({
                   <div className="desc" dangerouslySetInnerHTML={{ __html: mdToHtml(r.description || "") }} />
                 </div>
                 {resolved && <SchemaTable schema={resolved} />}
+                {!resolved && r.contentType && !isJsonMediaType(r.contentType) && (
+                  <p className="api-body-type">{describeMediaType(r.contentType)}</p>
+                )}
               </div>
             );
           })}

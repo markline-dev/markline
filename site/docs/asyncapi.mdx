@@ -1,0 +1,321 @@
+---
+title: WebSocket channels
+lede: Add an AsyncAPI document beside your OpenAPI spec and its WebSocket channels join the API reference, next to the endpoints they belong with.
+toc:
+  - id: add-a-document
+    label: Add a document
+  - id: what-a-channel-shows
+    label: What a channel shows
+  - id: where-channels-go
+    label: Where channels go
+  - id: titles-and-message-names
+    label: Titles and message names
+  - id: whose-side-the-document-is-written-from
+    label: Whose side it's written from
+  - id: hiding-and-deprecation
+    label: Hiding and deprecation
+  - id: the-websockets-page-and-sections
+    label: The WebSockets page and sections
+  - id: versions
+    label: Versions
+  - id: search-and-llm-files
+    label: Search and LLM files
+  - id: build-output
+    label: Build output
+  - id: not-yet
+    label: Not yet
+---
+
+Markline reads AsyncAPI 2.x and 3.0 documents and shows each WebSocket channel
+in the [API reference](/openapi), as a section on a resource page, the way an
+operation is shown. There's nothing to generate and no second reference to
+maintain: the channels sit in the same sidebar, endpoint lists and page search as
+the REST operations.
+
+## Add a document
+
+Put the document at `api/asyncapi.json` (or `api/asyncapi.yaml`, or
+`api/asyncapi.yml`), beside `api/openapi.json`:
+
+```text
+content/
+  api/
+    openapi.json
+    asyncapi.json
+  markline.json
+```
+
+That's all a site needs. To keep it somewhere else, set `api.asyncapi.file`,
+relative to the content folder:
+
+```json title="markline.json"
+{
+  "api": {
+    "asyncapi": { "file": "api/realtime.json" }
+  }
+}
+```
+
+The document can be JSON or YAML, chosen by its extension. Without
+`api.asyncapi.file`, Markline looks for `asyncapi.json`, then `asyncapi.yaml`, then
+`asyncapi.yml`, and reads the first it finds; if there's more than one, the build
+says which it ignored. YAML is read as plain data: anchors, aliases and `<<`
+merge keys work (an alias inside its own anchor is refused; use `$ref` for a
+recursive schema), but
+custom tags and YAML 1.1 types (`!!binary`, timestamps) stay plain values,
+repeated keys are an error, and a document whose aliases expand too far is
+refused. A file that can't be read adds no channels, and the build says why,
+with the line for YAML (see [Build output](#build-output)).
+
+## What a channel shows
+
+Each channel gets a section with:
+
+- **The connection URL**, under a `WSS` badge: the first server's URL joined to
+  the channel's address, with `{parameters}` set apart.
+- **Its description**, rendered as markdown.
+- **Path parameters, query parameters and headers**, from the channel's
+  `parameters` and its `ws` binding's `query` and `headers`, in the same tables
+  as an operation's.
+- **The fields of each message**, headed "Send · name" or "Receive · name", with
+  the message's description.
+- **A handshake card**: the opening `GET` with its required query parameters and
+  its headers, and the `101 Switching Protocols` reply, ready to copy.
+- **A message list**: one row per message, with an arrow for its direction, its
+  name, a Send or Receive label and a one-line preview. A row opens to the full
+  example, which you can copy or expand.
+
+What the client sends is listed before what it receives. In the sidebar and the
+resource's endpoint list a channel carries a `WSS` badge in place of a method.
+
+Deprecated channels, messages and fields are labelled so (see
+[Hiding and deprecation](#hiding-and-deprecation)).
+
+## Where channels go
+
+A channel goes on a resource page, so its URL sits beside the operations it
+belongs with. Markline picks the page in this order:
+
+1. **Its tags.** The first tag that names a page, after
+   [`api.tags`](/openapi#rename-hide-and-merge-tags) renames and merges: an
+   OpenAPI resource, or a tag the AsyncAPI document declares (see
+   [Declared tags](#declared-tags)). When every tag the channel has is hidden, the
+   channel is hidden too.
+2. **Its path.** The resource whose operations share the longest run of leading
+   path segments with the channel's address. Hosts and a leading version segment
+   (`/v1`) don't count, `{parameters}` match each other whatever their names,
+   and case doesn't matter. A tie goes to the resource listed first.
+3. **A WebSockets page.** A channel that shares nothing with any resource goes on
+   a "WebSockets" page after the others, at `/api-reference/websockets`. It can
+   be renamed, moved, merged or put in a section like any other page (see
+   [below](#the-websockets-page-and-sections)).
+
+So `/v1/text-to-speech/{voice_id}/stream-input` lands on the resource that has
+`/v1/text-to-speech/{voice_id}`, without any tags. Placement never changes the
+URL of an existing page: channels only add sections to pages, and the
+WebSockets page or a declared tag's page when it's needed.
+
+### Declared tags
+
+The tags an AsyncAPI document declares (`tags` at the top of a 2.x document,
+`info.tags` in 3.0) get pages, as OpenAPI tags do. A channel carrying one goes on
+its page, with the tag's `description` at the top and `x-displayName`, if set,
+as its title:
+
+```json title="api/asyncapi.json"
+{
+  "asyncapi": "2.6.0",
+  "tags": [{ "name": "Realtime", "description": "Live updates as they happen." }],
+  "channels": {
+    "/v1/speech/{id}/live": { "subscribe": { "tags": [{ "name": "Realtime" }] } }
+  }
+}
+```
+
+- A declared tag gets a page only when at least one channel is on it.
+- One with the same URL as an OpenAPI resource ("Speech" and `speech`), or as a
+  tag declared before it ("Real time" and "real-time"), is that page: its
+  channels join it, and no second page is made.
+- Its title is its own `x-displayName` (or `api.tags` label). A tag merged into
+  another page with `mergeInto` doesn't title that page, but lends its
+  description when the page has none.
+- A tag can be declared once and used by `$ref`, as in 3.0's `components/tags`.
+- A declared tag flagged with an `api.hideExtensions` key (`x-internal`, say) is
+  hidden: a channel whose tags are all hidden is hidden too, even when an OpenAPI
+  resource has the same name.
+- These pages come after the OpenAPI resources and before the WebSockets page.
+  `api.tags`, `api.tagOrder` and `api.sections` arrange them like any page, and
+  names with `/` nest in the sidebar.
+- A tag a channel carries but the document doesn't declare works as before: it
+  joins an OpenAPI resource of that name, else the channel is placed by its path.
+
+## Titles and message names
+
+A channel's title is the first of:
+
+1. its `x-title` (in 3.0, its `title`);
+2. its operation's summary;
+3. the last plain segment of its address, made readable:
+   `/v1/stream-input` reads "Stream input".
+
+A summary that's only `publish`, `subscribe`, `send` or `receive`, in any case,
+says nothing about the channel, so it isn't used as a title.
+
+A message whose payload is a `oneOf` of kinds (one "client message" covering
+start, text and close, say) is listed once per kind. Each kind is named by its
+`title`, then the name its `$ref` points at, then its place ("Message 3"), and
+keeps its own examples. A payload that's an ordinary object, or a `oneOf` beside
+`properties`, stays one message.
+
+## Whose side the document is written from
+
+AsyncAPI 2.x describes the server: an operation under `publish` is what the
+server receives, so a client sends it, and `subscribe` is what a client
+receives. Markline shows both from the client's side, as **Send** and
+**Receive**, since that's who reads an API reference.
+
+Some 2.x documents are written from the client's side instead, with `publish`
+meaning what the server sends. If Send and Receive come out the wrong way round,
+set `api.asyncapi.perspective` to `"client"`:
+
+```json title="markline.json"
+{
+  "api": {
+    "asyncapi": { "perspective": "client" }
+  }
+}
+```
+
+The build says once that it's reading the document from the client's side, so a
+wrong setting is easy to spot. AsyncAPI 3.0 documents say what each side does
+with `action`, so the setting doesn't change them. A 3.0 message that no
+operation names has no direction; it's listed as "Message".
+
+## Hiding and deprecation
+
+The extensions that hide parts of the OpenAPI spec hide parts of the AsyncAPI
+document too: `x-internal` and `x-hidden` by default, or the list in
+[`api.hideExtensions`](/configuration). Set one to `true` on:
+
+- **a channel**, and it's left out;
+- **an operation** (2.x `publish` or `subscribe`, a 3.0 operation), and its
+  messages are left out. A channel whose operations are all hidden is left out
+  with them. In 3.0, a message another visible operation also uses stays;
+- **a message**, or one kind in a payload `oneOf`, and that message is left out;
+- **a field** in a payload, the query or the headers, and it's left out of the
+  tables and of every example;
+- **a channel parameter**, or its schema. The address needs it, so it stays,
+  but by name only: its description and schema are left out, and the build
+  says so once.
+
+A flag beside a `$ref` hides that use only; the same schema stays wherever it's
+used without one. Hidden channels, operations and messages are removed before
+anything is built, so they reach no page, search entry or sitemap: a hidden
+channel that would have been the only one on the WebSockets page takes that page
+with it. Hidden fields are left out of every page.
+
+A channel, message or field marked `deprecated: true` stays, labelled
+"Deprecated": in the sidebar, in the resource's endpoint list, on the message's
+row, and beside the field. With `api.showDeprecated` set to `false`, deprecated
+channels and messages are left out, as deprecated operations are.
+
+## The WebSockets page and sections
+
+The WebSockets page is a resource like the others, named `WebSockets`, so the
+settings that arrange the reference arrange it too:
+
+- [`api.tags`](/openapi#rename-hide-and-merge-tags): `label` renames it (its URL
+  stays `/api-reference/websockets`), `mergeInto` puts its channels on another
+  page, and `hidden` hides it with its channels.
+- `api.tagOrder`: list `WebSockets` to move it up. Otherwise a WebSockets page
+  that only channels make comes after every other page. If the spec has a
+  `WebSockets` tag of its own, or `mergeInto` names a page the spec already has,
+  the channels join that page where it already is.
+- [`api.sections`](/openapi#group-tags-into-sections): list `WebSockets` in a
+  section like any tag.
+
+```json title="markline.json"
+{
+  "api": {
+    "tags": { "WebSockets": { "label": "Realtime" } },
+    "sections": [
+      { "title": "Speech", "tags": ["text-to-speech", "WebSockets"] }
+    ]
+  }
+}
+```
+
+Without `api.sections`, the sidebar's sections come from the OpenAPI spec's
+`x-tagGroups`, then from the AsyncAPI document's own `x-tagGroups`, in the same
+`[{ "name", "tags" }]` form. A group with exactly the same name as one of the
+spec's joins it (names are matched as written, so `Core` and `core` are two
+groups), and a page stays in the first group that lists it. Sections come before
+pages in no section, so an AsyncAPI group that lists `WebSockets` moves it up to
+its group's place, even ahead of the spec's pages when the spec has no groups of
+its own. `api.sections`, even an empty list, replaces both.
+
+## Versions
+
+In a [versioned site](/versions#api-reference-per-version), each version reads
+its own document, from its own folder: `v1/api/asyncapi.json` beside
+`v1/api/openapi.json`. `api.asyncapi.file` is relative to each version's folder.
+A version without a document has no channels.
+
+A version can have an AsyncAPI document and no OpenAPI spec, for an API that's
+only WebSockets, or a site that's only that. Its reference is its channels: with
+no resources to join, they're on its WebSockets page (named, merged or sectioned
+as [above](#the-websockets-page-and-sections)), which its reference opens on. The
+version picker offers it like any version with a spec, and the build lists its
+pages and prints its warnings the same way. A document that gives it nothing to
+show (one that can't be read, or whose channels are all hidden) gives it no
+reference: it isn't offered, as for a version with no document. Mistakes in
+`api.tags`, `api.tagOrder` and `api.sections` are reported once, for the first
+version, not repeated for each AsyncAPI-only version after it.
+
+```text
+content/
+  api/openapi.json        # v2, the default: REST and WebSockets
+  api/asyncapi.json
+  v3/api/asyncapi.json    # v3: WebSockets only
+```
+
+## Search and LLM files
+
+Each channel is in the site's search, under API reference, found by its title,
+description, address and message names. A result opens the channel's section on
+its resource page.
+
+[`llms.txt`](/llm-files) lists the channels under API reference, each with its
+link and connection URL. `llms-full.txt` ends with a "WebSocket channels"
+section: per channel, its link and URL, description, path and query parameters
+and headers, and each message with its direction, description, fields (type,
+whether required or deprecated) and first example. Hiding applies there exactly
+as on the pages: what `api.hideExtensions` or `api.showDeprecated` leaves out of
+a page is left out of `llms-full.txt` too.
+
+So that a large document can't swamp the file, the section is kept short:
+
+- A message whose fields and example are exactly those of an earlier one (two
+  kinds of one shared schema, say) links to that one instead of repeating them.
+- A field or parameter list shows its first 30 entries, then says how many
+  more are on the page, and an example its first 20 lines.
+- Once the section reaches about 250 KB, it stops printing in full. The rest of
+  the channel it stopped in are listed by message name, and the channels after
+  it by their links only, as in `llms.txt`, under "More channels". The full
+  reference for each is on its page.
+
+## Build output
+
+A document Markline can't fully read never fails the build. What it can't read is
+left out, and the build prints one line about it, once (with the version, for a
+version other than the first):
+
+- a file that isn't JSON or YAML, or isn't valid (for YAML, with the line);
+- two documents by the default names, and which one is ignored;
+- an AsyncAPI version other than 2.x or 3.0, or none;
+- a `$ref` that points outside the document, at nothing, or back at itself;
+- the client-side reading, when `perspective` is `"client"`.
+
+## Not yet
+
+- Trying a channel from the page, the way Try it calls an operation.

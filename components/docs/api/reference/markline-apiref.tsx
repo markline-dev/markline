@@ -1,10 +1,13 @@
 "use client";
 
-import { createContext, Fragment, useContext, useEffect, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import type { ApiRefView, AttrView, EndpointView, EventColors, EventView, NavTreeNode, NavParent } from "@/lib/apiref-view";
+import { withEndpoints } from "@/lib/apiref-payload";
+import type { ApiRefView, AttrView, ChannelView, EndpointView, EventColors, EventView, NavTreeNode, NavParent } from "@/lib/apiref-view";
 import type { AiPublicConfig } from "@/lib/config";
-import { ApiExplorer, PlaygroundProvider, usePlayground } from "../playground";
+import { ApiExplorer, BinaryBody, PlaygroundProvider, usePlayground } from "../playground";
+import { colorizeJsonText } from "@/lib/playground-highlight";
+import { cutHtml, fullCodeHtml, fullCodeText, registerCode } from "@/lib/code-cut";
 import { AskDock, openAskPanel } from "../../ai/ask-dock";
 import { SectionRate } from "../../feedback";
 import { SiteCredit } from "@/components/site-credit";
@@ -12,6 +15,8 @@ import {
   SearchPalette,
   VersionSelector,
   MarkdownModal,
+  CodeDialog,
+  openCodeDialog,
   openSearch,
   openMarkdown,
   apiSecToMarkdown,
@@ -187,9 +192,21 @@ export function MarklineApiRef({
       }
 
       /* copy buttons */
-      const copy = target.closest<HTMLElement>("[data-copy]");
+      /* expand a code card's active code into the dialog */
+      const expand = target.closest<HTMLElement>("[data-expand]");
+      if (expand) {
+        const card = expand.closest<HTMLElement>(".code-card");
+        const pre = card && activePre(card);
+        if (pre) openCodeDialog({ html: fullCodeHtml(pre), label: cardLabel(card!), opener: expand });
+        return;
+      }
+
+      const copy = target.closest<HTMLElement>("[data-copy], [data-copy-card]");
       if (copy) {
-        const text = copy.getAttribute("data-copy") || "";
+        // A code card's Copy reads whichever tab or status is showing, when clicked.
+        const card = copy.hasAttribute("data-copy-card") ? copy.closest<HTMLElement>(".code-card") : null;
+        const pre = card && activePre(card);
+        const text = card ? (pre ? fullCodeText(pre) : "") : copy.getAttribute("data-copy") || "";
         const restore = copy.getAttribute("data-label-html") ?? copy.innerHTML;
         copy.setAttribute("data-label-html", restore);
         const done = () => {
@@ -256,7 +273,7 @@ export function MarklineApiRef({
     el.addEventListener("click", onClick);
 
     /* scroll-spy: highlight the active sidebar anchor */
-    const links = Array.from(el.querySelectorAll<HTMLElement>(".api-sub-nav a[data-jump]"));
+    const links = Array.from(el.querySelectorAll<HTMLElement>(".api-grp > a.gt[data-jump], .api-sub-nav a[data-jump]"));
     const map = new Map<string, HTMLElement>();
     links.forEach((a) => map.set(a.getAttribute("data-jump")!, a));
     let spy: IntersectionObserver | null = null;
@@ -311,7 +328,17 @@ export function MarklineApiRef({
         const open = !bar.classList.contains("open");
         bar.classList.toggle("open", open);
         bar.setAttribute("aria-expanded", open ? "true" : "false");
-        wrap.style.setProperty("max-height", open ? `${wrap.scrollHeight}px` : "0px", "important");
+        // Animate to the measured height, then let it grow freely so nested
+        // child attributes can open inside; closing starts from a fixed height.
+        wrap.style.setProperty("max-height", `${wrap.scrollHeight}px`, "important");
+        if (open) {
+          wrap.addEventListener("transitionend", () => {
+            if (bar.classList.contains("open")) wrap.style.setProperty("max-height", "none", "important");
+          }, { once: true });
+        } else {
+          void wrap.offsetHeight;
+          wrap.style.setProperty("max-height", "0px", "important");
+        }
       });
     });
 
@@ -328,6 +355,8 @@ export function MarklineApiRef({
   }, []);
 
   const r = view.resource;
+  // Above each operation's title: where it sits (section, groups, resource).
+  const opCrumbs = [...(r.section ? [r.section] : []), ...r.crumbs, r.name];
 
   return (
    <EventColorsContext.Provider value={view.eventColors}>
@@ -339,7 +368,9 @@ export function MarklineApiRef({
       <div className="api">
         {/* ============ LEFT NAV ============ */}
         <aside className="api-side">
+          {(searchInSidebar || aiOn || view.versions.length > 1) && (
           <div className="api-tools">
+            {(searchInSidebar || aiOn) && (
             <div className="api-toolrow">
               {searchInSidebar && (
                 <div className="api-search" onClick={() => openSearch()} role="button" tabIndex={0}>
@@ -355,14 +386,18 @@ export function MarklineApiRef({
                 </button>
               )}
             </div>
-            <VersionSelector
-              versions={view.versions}
-              buttonLabel={view.version && view.version !== view.versionLabel ? `${view.versionLabel} · ${view.version}` : view.versionLabel}
-            />
+            )}
+            <VersionSelector versions={view.versions} />
           </div>
+          )}
 
-          {view.nav.map((n) => (
-            <NavNodeView key={n.slug} node={n} base={view.base} />
+          {view.navSections.map((sec, i) => (
+            <div className="api-section" key={sec.title ?? `__rest-${i}`}>
+              {sec.title && <div className="api-section-cap">{sec.title}</div>}
+              {sec.nav.map((n) => (
+                <NavNodeView key={n.slug} node={n} base={view.base} />
+              ))}
+            </div>
           ))}
         </aside>
 
@@ -402,9 +437,16 @@ export function MarklineApiRef({
                     {r.endpoints.map((ep) => (
                       <div className="ep-row" data-jump={ep.id} key={ep.id}>
                         <div>
-                          <div className="ep-title">{ep.title}</div>
+                          <div className="ep-title">
+                            {ep.title}
+                            {ep.deprecated && <DeprecatedPill />}
+                          </div>
                           <div className="ep-path">
-                            <span className={`verb ${verbClass(ep.verb)}`}>{ep.verb}</span> {ep.path}
+                            <span className={`verb ${verbClass(ep.verb)}`}>{ep.verb}</span>
+                            {ep.streaming && <StreamBadge />}
+                            <span className="ep-pathtext">
+                              <PathText path={ep.path} />
+                            </span>
                           </div>
                         </div>
                         <Ico d="m9 6 6 6-6 6" cls="chev" w={16} />
@@ -445,14 +487,12 @@ export function MarklineApiRef({
               </div>
               <div className="api-r">
                 <AiActions resource={r.object.name} aiEnabled={aiOn} />
-                <div className="code-card">
+                <div className="code-card" data-label={r.object.name}>
                   <div className="cc-head">
                     <span className="cc-title">{r.object.name}</span>
-                    <button className="cc-copy" data-copy={textFromHtml(r.object.sampleHtml)} data-copy-icon aria-label="Copy">
-                      <CopyIco />
-                    </button>
+                    <CardTools />
                   </div>
-                  <pre dangerouslySetInnerHTML={{ __html: r.object.sampleHtml }} />
+                  <CodePre html={r.object.sampleHtml} />
                 </div>
               </div>
             </section>
@@ -460,7 +500,10 @@ export function MarklineApiRef({
 
           {/* 3..N · Endpoints */}
           {r.sections.map((ep) => (
-            <EndpointSection key={ep.opId} ep={ep} aiEnabled={aiOn} />
+            <EndpointSection key={ep.opId} ep={ep} endpoints={view.endpoints} aiEnabled={aiOn} crumbs={opCrumbs} />
+          ))}
+          {r.channels.map((ch) => (
+            <ChannelSection key={ch.id} ch={ch} aiEnabled={aiOn} crumbs={opCrumbs} />
           ))}
 
           {/* Webhook events — collapsible cards at the foot of the resource */}
@@ -474,6 +517,7 @@ export function MarklineApiRef({
 
       <SearchPalette index={view.search} aiEnabled={aiOn} />
       <MarkdownModal />
+      <CodeDialog />
       {ai && (
         <AskDock
           ai={ai}
@@ -508,21 +552,23 @@ function NavNodeView({ node, base }: { node: NavTreeNode; base: string }) {
   }
   return (
     <div className="api-grp">
-      <div className="gt" style={{ fontWeight: 600 }}>
+      {/* The resource's name, once: it's also the jump to its intro. */}
+      <a className="gt on" style={{ fontWeight: 600 }} data-jump={node.slug}>
         {node.name}
         <Ico d="m6 9 6 6 6-6" cls="chev" w={14} />
-      </div>
+      </a>
       <div className="api-sub-nav">
         {node.ops.map((op, i) => (
           <Fragment key={op.id + i}>
             {op.evt && !node.ops[i - 1]?.evt && <div className="nav-evt-h">Events</div>}
-            <a className={i === 0 ? "on" : undefined} data-jump={op.id}>
+            <a data-jump={op.id}>
               {op.evt ? (
                 <span className={`ndot ${op.evt}`} style={eventDot(op.name)} />
               ) : (
                 op.verb && <span className={`verb ${verbClass(op.verb)}`}>{op.verb}</span>
               )}
-              <span className="nm">{op.name}</span>
+              <span className={op.deprecated ? "nm dep" : "nm"}>{op.name}</span>
+              {op.streaming && <StreamBadge />}
             </a>
           </Fragment>
         ))}
@@ -622,14 +668,12 @@ function EventSection({
               </div>
               <div className="evt-col-r">
                 <AiActions resource={`${resourceName} ${ev.name}`} aiEnabled={aiEnabled} />
-                <div className="code-card">
+                <div className="code-card" data-label={`${ev.name} · Example payload`}>
                   <div className="cc-head">
                     <span className="cc-title">Example payload</span>
-                    <button className="cc-copy" data-copy={textFromHtml(ev.sampleHtml)} data-copy-icon aria-label="Copy">
-                      <CopyIco />
-                    </button>
+                    <CardTools />
                   </div>
-                  <pre dangerouslySetInnerHTML={{ __html: ev.sampleHtml }} />
+                  <CodePre html={ev.sampleHtml} />
                 </div>
               </div>
             </div>
@@ -640,18 +684,129 @@ function EventSection({
   );
 }
 
+/* ── WebSocket channel section ───────────────────────────────────────────── */
+const DIRECTION_LABEL = { send: "Send", receive: "Receive", unspecified: "Message" } as const;
+
+/** The opening request, as plain text a reader can copy: the upgrade, its required query parameters and its headers. */
+function handshake(ch: ChannelView): string {
+  const group = (title: string) => ch.groups.find((g) => g.title === title)?.attrs ?? [];
+  const query = group("Query parameters").filter((a) => a.required).map((a) => `${a.name}=<${a.name}>`);
+  const headers = group("Headers").map((a) => `${a.name}: <${a.name}>`);
+  return [`GET ${ch.url || ch.address}${query.length ? `?${query.join("&")}` : ""}`, "Connection: Upgrade", "Upgrade: websocket", ...headers, "", "← 101 Switching Protocols"].join("\n");
+}
+
+/** A WebSocket channel: its handshake on the left and right, then its messages. */
+function ChannelSection({ ch, aiEnabled, crumbs }: { ch: ChannelView; aiEnabled: boolean; crumbs: string[] }) {
+  const withAttrs = ch.messages.filter((m) => m.attrs.length);
+  return (
+    <section className="api-sec" id={ch.id}>
+      <div className="api-l">
+        {crumbs.length > 0 && <div className="api-crumbs ep-crumbs">{crumbs.join(" › ")}</div>}
+        <h2>
+          {ch.title}
+          {ch.deprecated && <DeprecatedPill />}
+        </h2>
+        <div className={ch.deprecated ? "api-path dep" : "api-path"}>
+          <span className="verb wss">WSS</span>{" "}
+          <span className="api-url">
+            <span className="seg">
+              <PathText path={ch.url || ch.address} />
+            </span>
+          </span>
+        </div>
+        {ch.lead && <div className="sec-lead" data-md={ch.leadMd} dangerouslySetInnerHTML={{ __html: ch.lead }} />}
+        {ch.groups.map((g) => (
+          <div key={g.title}>
+            <div className="attr-h">{g.title}</div>
+            {g.attrs.map((a) => (
+              <Attr key={a.name} attr={a} showReqOpt />
+            ))}
+          </div>
+        ))}
+        {withAttrs.map((m, i) => (
+          <div key={i}>
+            <div className="attr-h">
+              {DIRECTION_LABEL[m.direction]} · {m.name}
+              {m.deprecated && <DeprecatedPill />}
+            </div>
+            {m.description && <div className="sec-lead msg-lead" data-md={m.descriptionMd} dangerouslySetInnerHTML={{ __html: m.description }} />}
+            {m.attrs.map((a) => (
+              <Attr key={a.name} attr={a} showReqOpt />
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="api-r">
+        <AiActions resource={ch.title} markdown aiEnabled={aiEnabled} />
+        <div className="code-card ws-handshake" data-label={`WSS ${ch.address} · Handshake`}>
+          <div className="cc-head">
+            <span className="cc-title">Handshake</span>
+            <CardTools />
+          </div>
+          <pre className="ws-hs">{handshake(ch)}</pre>
+        </div>
+        {ch.messages.length > 0 && (
+          <div className="ws-msgs">
+            <div className="ws-msgs-head">Messages</div>
+            {ch.messages.map((m, i) => (
+              <details className="ws-msg" key={`${m.direction}-${m.name}-${i}`}>
+                <summary>
+                  <span className={`ws-dir ${m.direction}`} aria-label={DIRECTION_LABEL[m.direction]}>
+                    {m.direction === "send" ? "↑" : m.direction === "receive" ? "↓" : "•"}
+                  </span>
+                  <span className="ws-name" title={m.name}>{m.name}</span>
+                  <span className="ws-pill">{DIRECTION_LABEL[m.direction]}</span>
+                  {m.deprecated && <DeprecatedPill />}
+                  {m.preview && <code className="ws-preview">{m.preview}</code>}
+                </summary>
+                {m.html && (
+                  <div className="code-card" data-label={`WSS ${ch.address} · ${DIRECTION_LABEL[m.direction]} · ${m.name}`}>
+                    <div className="cc-head">
+                      <span className="cc-title">{m.name}</span>
+                      <CardTools />
+                    </div>
+                    <CodePre html={m.html} />
+                  </div>
+                )}
+              </details>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /* ── endpoint section ──────────────────────────────────────────────────── */
-function EndpointSection({ ep, aiEnabled }: { ep: EndpointView; aiEnabled: boolean }) {
+function EndpointSection({
+  ep,
+  endpoints,
+  aiEnabled,
+  crumbs,
+}: {
+  ep: EndpointView;
+  endpoints: ApiRefView["endpoints"];
+  aiEnabled: boolean;
+  /** Section › groups › resource, above the title; not part of its id or text. */
+  crumbs: string[];
+}) {
   const eventDot = useEventDot();
   return (
     <section className="api-sec" id={ep.id}>
       <div className="api-l">
-        <h2>{ep.summary}</h2>
-        <div className="api-path">
-          <span className={`verb ${verbClass(ep.verb)}`}>{ep.verb}</span>{" "}
-          <span>
+        {crumbs.length > 0 && <div className="api-crumbs ep-crumbs">{crumbs.join(" › ")}</div>}
+        <h2>
+          {ep.summary}
+          {ep.deprecated && <DeprecatedPill />}
+        </h2>
+        <div className={ep.deprecated ? "api-path dep" : "api-path"}>
+          <span className={`verb ${verbClass(ep.verb)}`}>{ep.verb}</span>
+          {ep.streaming && <StreamBadge />}{" "}
+          <span className="api-url">
             <span className="u">{ep.baseUrl}</span>
-            <span className="seg">{ep.path}</span>
+            <span className="seg">
+              <PathText path={ep.path} />
+            </span>
           </span>
         </div>
         {ep.lead && <div className="sec-lead" data-md={ep.leadMd} dangerouslySetInnerHTML={{ __html: ep.lead }} />}
@@ -678,7 +833,7 @@ function EndpointSection({ ep, aiEnabled }: { ep: EndpointView; aiEnabled: boole
       <div className="api-r">
         <AiActions resource={ep.summary} markdown aiEnabled={aiEnabled} />
         {ep.playground ? (
-          <PlaygroundProvider spec={ep.playground}>
+          <PlaygroundProvider spec={withEndpoints(ep.playground, endpoints)}>
             <TryItCards ep={ep} />
           </PlaygroundProvider>
         ) : (
@@ -692,7 +847,7 @@ function EndpointSection({ ep, aiEnabled }: { ep: EndpointView; aiEnabled: boole
 function ReadCards({ ep }: { ep: EndpointView }) {
   return (
     <>
-      <div className="code-card">
+      <div className="code-card" data-label={opLabel(ep)}>
         <div className="cc-langs-head cc-head">
           <div className="cc-langs" data-tabs data-tabs-scope={`#code-${ep.opId}`}>
             {ep.code.tabs.map((t, i) => (
@@ -701,9 +856,7 @@ function ReadCards({ ep }: { ep: EndpointView }) {
               </button>
             ))}
           </div>
-          <button className="cc-copy" data-copy={textFromHtml(ep.code.tabs[0]?.html ?? "")} data-copy-icon aria-label="Copy">
-            <CopyIco />
-          </button>
+          <CardTools />
         </div>
         <CodePanels code={ep.code} id={`code-${ep.opId}`} />
       </div>
@@ -712,52 +865,71 @@ function ReadCards({ ep }: { ep: EndpointView }) {
   );
 }
 
+/** Statuses beyond this many switch from tabs to a dropdown. */
+const STATUS_TABS_MAX = 3;
+
 /**
- * The Response card. With one documented response it shows a single status pill;
- * with several (success + errors) it shows a status-code switcher whose tabs swap
- * the body in place. Always sits on the light "response" surface (`.resp`).
+ * The Response card: one status shown plainly; a few as tabs; more as a dropdown.
+ * Each swaps the body in place, and the first 2xx (they're sorted first) is shown.
  */
 function ResponseCard({ ep }: { ep: EndpointView }) {
   const rs = ep.responses;
   if (rs.length === 0) return null;
+  const label = `${opLabel(ep)} · Response`;
   if (rs.length === 1) {
     const r = rs[0];
     return (
-      <div className="code-card resp">
+      <div className="code-card resp" data-label={`${label} · ${r.status}`}>
         <div className="cc-head">
           <span className="cc-title">Response</span>
           <span className="cc-status">
             <span className={`dot ${r.tone}`} /> {r.label}
           </span>
-          <button className="cc-copy" data-copy={textFromHtml(r.html)} data-copy-icon aria-label="Copy">
-            <CopyIco />
-          </button>
+          <CardTools />
         </div>
-        <pre dangerouslySetInnerHTML={{ __html: r.html }} />
+        <CodePre html={r.html} />
       </div>
     );
   }
   const scope = `resp-${ep.opId}`;
   return (
-    <div className="code-card resp">
+    <div className="code-card resp" data-label={label}>
       <div className="cc-head">
         <span className="cc-title">Response</span>
-        <div className="cc-codes" data-tabs data-tabs-scope={`#${scope}`}>
-          {rs.map((r, i) => (
-            <button key={r.status} className={`cc-code${i === 0 ? " active" : ""}`} data-tab={r.status}>
-              <span className={`dot ${r.tone}`} />
-              {r.status}
-            </button>
-          ))}
-        </div>
-        <button className="cc-copy" data-copy={textFromHtml(rs[0].html)} data-copy-icon aria-label="Copy">
-          <CopyIco />
-        </button>
+        {rs.length > STATUS_TABS_MAX ? (
+          <select
+            className="cc-select"
+            aria-label="Response status"
+            defaultValue={rs[0].status}
+            onChange={(e) => {
+              const key = e.currentTarget.value;
+              document.getElementById(scope)?.querySelectorAll<HTMLElement>("[data-panel]").forEach((p) => {
+                p.classList.toggle("active", p.getAttribute("data-panel") === key);
+              });
+            }}
+          >
+            {rs.map((r) => (
+              <option key={r.status} value={r.status}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="cc-codes" data-tabs data-tabs-scope={`#${scope}`}>
+            {rs.map((r, i) => (
+              <button key={r.status} className={`cc-code${i === 0 ? " active" : ""}`} data-tab={r.status} title={r.label}>
+                <span className={`dot ${r.tone}`} />
+                {r.status}
+              </button>
+            ))}
+          </div>
+        )}
+        <CardTools />
       </div>
       <div id={scope}>
         {rs.map((r, i) => (
           <div key={r.status} data-panel={r.status} className={i === 0 ? "active" : undefined}>
-            <pre dangerouslySetInnerHTML={{ __html: r.html }} />
+            <CodePre html={r.html} />
           </div>
         ))}
       </div>
@@ -784,7 +956,7 @@ function TryItCards({ ep }: { ep: EndpointView }) {
   const tabs = ep.code.tabs;
   return (
     <>
-      <div className="code-card">
+      <div className="code-card" data-label={opLabel(ep)}>
         <div className="cc-langs-head cc-head">
           <div className="cc-langs" data-tabs data-tabs-scope={`#code-${ep.opId}`}>
             {tabs.map((t, i) => (
@@ -795,27 +967,30 @@ function TryItCards({ ep }: { ep: EndpointView }) {
           </div>
           <ApiExplorer
             trigger={(open) => (
-              <button type="button" className="cc-play" onClick={open}>
+              <button type="button" className="cc-play" onClick={open} data-endpoints={pg.spec.endpoints?.length ?? 0}>
                 <svg viewBox="0 0 24 24" aria-hidden><path d="M8 5v14l11-7z" /></svg> Try it
               </button>
             )}
           />
-          <button className="cc-copy" data-copy={textFromHtml(tabs[0]?.html ?? "")} data-copy-icon aria-label="Copy">
-            <CopyIco />
-          </button>
+          <CardTools />
         </div>
         <CodePanels code={ep.code} id={`code-${ep.opId}`} />
       </div>
 
       {live ? (
-        <div className="code-card resp">
+        <div className="code-card resp" data-label={`${opLabel(ep)} · Response · ${live.status}`}>
           <div className="cc-head">
             <span className="cc-title">Response</span>
             <span className="cc-status">
               <span className={`dot ${live.status < 400 ? "g" : "r"}`} /> {live.status} {live.statusText} · {live.durationMs} ms
             </span>
+            {!live.blob && <CardTools />}
           </div>
-          <pre dangerouslySetInnerHTML={{ __html: colorizeJsonString(live.body) }} />
+          {live.blob ? (
+            <BinaryBody blob={live.blob} contentType={live.contentType} />
+          ) : (
+            <pre dangerouslySetInnerHTML={{ __html: colorizeJsonText(live.body) }} />
+          )}
         </div>
       ) : pg.error ? (
         <div className="code-card resp">
@@ -836,34 +1011,26 @@ function CodePanels({ code, id }: { code: EndpointView["code"]; id: string }) {
     <div id={id}>
       {code.tabs.map((t, i) => (
         <div key={t.key} data-panel={t.key} className={i === 0 ? "active" : undefined}>
-          <pre dangerouslySetInnerHTML={{ __html: t.html }} />
+          <CodePre html={t.html} />
         </div>
       ))}
     </div>
   );
 }
 
-/** Colorize a JSON string into the design's code-rail span classes. */
-function colorizeJsonString(s: string): string {
-  const esc = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return esc.replace(
-    /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-    (m, str, colon, kw, num) => {
-      if (str) return colon ? `<span class="key">${str}</span>${colon}` : `<span class="s">${str}</span>`;
-      if (kw) return `<span class="k">${kw}</span>`;
-      if (num) return `<span class="n">${num}</span>`;
-      return m;
-    },
-  );
+/* ── small pieces ──────────────────────────────────────────────────────── */
+function DeprecatedPill() {
+  return <span className="dep-pill">Deprecated</span>;
 }
 
-/* ── small pieces ──────────────────────────────────────────────────────── */
 function Attr({ attr, showReqOpt }: { attr: AttrView; showReqOpt?: boolean }) {
   return (
     <div className="attr">
       <div className="ah">
-        <span className="ak">{attr.name}</span>
+        <span className={attr.deprecated ? "ak dep" : "ak"}>{attr.name}</span>
         <span className="at">{attr.type}</span>
+        {attr.nullable && <span className="nul">nullable</span>}
+        {attr.deprecated && <DeprecatedPill />}
         {showReqOpt && attr.required && <span className="req">required</span>}
         {showReqOpt && !attr.required && attr.optional && <span className="opt">optional</span>}
       </div>
@@ -877,7 +1044,39 @@ function Attr({ attr, showReqOpt }: { attr: AttrView; showReqOpt?: boolean }) {
           </span>
         )}
       </div>
+      <AttrKids attr={attr} showReqOpt={showReqOpt} />
     </div>
+  );
+}
+
+/** Nested fields of an object field, or the object members of a union. */
+function AttrKids({ attr, showReqOpt }: { attr: AttrView; showReqOpt?: boolean }) {
+  const kids = attr.children ?? [];
+  const variants = attr.variants ?? [];
+  if (!kids.length && !variants.length) return null;
+  const count = kids.length || variants.length;
+  const noun = kids.length ? "child attributes" : "variants";
+  return (
+    <details className="attr-kids">
+      <summary>
+        <span className="closed-lbl">Show {noun}</span>
+        <span className="open-lbl">Hide {noun}</span>
+        <span className="amb-count">{count}</span>
+      </summary>
+      <div className="attr-kids-body">
+        {kids.map((k) => (
+          <Attr key={k.name} attr={k} showReqOpt={showReqOpt} />
+        ))}
+        {variants.map((v, i) => (
+          <div className="attr-variant" key={v.label + i}>
+            <div className="av-h">{i === 0 ? "One of" : "Or"} · {v.label}</div>
+            {v.fields.map((k) => (
+              <Attr key={k.name} attr={k} showReqOpt={showReqOpt} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -939,18 +1138,100 @@ function CopyIco() {
     </svg>
   );
 }
+function ExpandIco() {
+  return (
+    <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </svg>
+  );
+}
+
+/** Expand and Copy for a code card. Both act on the tab or status showing. */
+function CardTools() {
+  return (
+    <span className="cc-tools">
+      <button type="button" className="cc-copy" data-expand aria-label="Expand" title="Expand">
+        <ExpandIco />
+      </button>
+      <button type="button" className="cc-copy" data-copy-card data-copy-icon aria-label="Copy" title="Copy">
+        <CopyIco />
+      </button>
+    </span>
+  );
+}
+
 /* ── helpers ───────────────────────────────────────────────────────────── */
+const opLabel = (ep: EndpointView) => `${ep.method.toUpperCase()} ${ep.path}`;
+
+/** The code a card is showing: its active tab's or status's, else its only one. Copy and Expand read all of it (fullCode*). */
+function activePre(card: HTMLElement): HTMLElement | null {
+  return card.querySelector<HTMLElement>("[data-panel].active pre") ?? card.querySelector<HTMLElement>("pre");
+}
+
+/**
+ * A card's code. A very long example (over CUT_LINES lines) shows its first
+ * lines, so the page doesn't build thousands of lines nobody has scrolled to;
+ * "Show all" puts the rest in. Its whole code is this component's prop already,
+ * so it isn't put in the page a second time: it's registered for Copy, Expand
+ * and Markdown, which read it through fullCodeHtml/fullCodeText.
+ */
+function CodePre({ html }: { html: string }) {
+  const id = useId();
+  const [all, setAll] = useState(false);
+  const cut = cutHtml(html);
+  useEffect(() => (cut ? registerCode(id, html) : undefined), [id, html, cut === null]);
+  if (!cut) return <pre dangerouslySetInnerHTML={{ __html: html }} />;
+  const preId = `${id}code`;
+  return (
+    <>
+      <pre id={preId} data-code={id} dangerouslySetInnerHTML={{ __html: all ? html : cut.html }} />
+      <div className="cc-cut">
+        {all ? `All ${cut.total} lines.` : `Showing ${cut.shown} of ${cut.total} lines.`}{" "}
+        <button type="button" className="cc-showall" aria-expanded={all} aria-controls={preId} onClick={() => setAll((a) => !a)}>
+          {all ? `Show the first ${cut.shown}` : `Show all ${cut.total} lines`}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** "POST /v1/… · Python": the card's own label, then the tab or status showing. */
+function cardLabel(card: HTMLElement): string {
+  const base = card.getAttribute("data-label") ?? "Code";
+  const tab = card.querySelector<HTMLElement>("[data-tab].active")?.textContent?.trim();
+  const select = card.querySelector<HTMLSelectElement>(".cc-select");
+  const pick = select ? select.selectedOptions[0]?.value : tab;
+  return pick ? `${base} · ${pick}` : base;
+}
+/** A path with its `{parameters}` set apart. Its text is the path, unchanged. */
+function PathText({ path }: { path: string }) {
+  return (
+    <>
+      {path.split(/(\{[^}]+\})/).map((part, i) =>
+        /^\{[^}]+\}$/.test(part) ? (
+          <span className="pp" key={i}>
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+/** Marks an operation that streams its reply. */
+function StreamBadge() {
+  return (
+    <span className="stream" title="Streams its response">
+      STREAM
+    </span>
+  );
+}
+
 function verbClass(verb: string): string {
   const v = verb.toLowerCase();
   if (v === "del") return "del";
   return v;
 }
 
-/** Strip the colorizing spans back to plain text for the copy payload. */
-function textFromHtml(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
-}

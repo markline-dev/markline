@@ -12,8 +12,12 @@ toc:
     label: Layout
   - id: footer
     label: Footer
+  - id: changelog
+    label: Changelog
   - id: api-playground
     label: API & playground
+  - id: seo
+    label: SEO
   - id: integrations
     label: Integrations
   - id: versions-i18n
@@ -35,6 +39,12 @@ toc:
   link shows as the GitHub badge instead. An entry with `items` instead of
   `href` is a dropdown; each item can have a `description`.
 </ParamField>
+<ParamField path="topbar.navLinks" type="array">
+  `{ label, href }` links shown after the tabs, styled like them, such as
+  anchors on a marketing home page (`/#pricing`). A link is marked current when
+  the page's path matches its `href` or sits under it, ignoring any `#` or
+  `?` part, so `/#pricing` is current on the home page. On phones they move into the menu.
+</ParamField>
 <ParamField path="topbar.cta" type="object">`{ label, href }` for the primary "Get started" button.</ParamField>
 <ParamField path="topbar.secondaryCta" type="object">`{ label, href }` for an outlined button before the primary one, e.g. "Book a demo".</ParamField>
 <ParamField path="topbar.banner" type="object">
@@ -47,7 +57,29 @@ toc:
 </ParamField>
 <ParamField path="topbar.badge" type="string">A small label pill next to the logo (e.g. `docs · v1`).</ParamField>
 <ParamField path="topbar.width" type='"full" | "contained"'>Topbar layout on docs + the API reference. `"full"` (default) spans edge-to-edge; `"contained"` centers it to the content max-width.</ParamField>
-<ParamField path="topbar.homeWidth" type='"full" | "contained"'>The homepage topbar, independent of `width`. Defaults to `"contained"` so the marketing nav aligns with the hero.</ParamField>
+<ParamField path="topbar.homeWidth" type='"full" | "contained"'>The homepage topbar, independent of `width`. `"full"` (default) spans edge-to-edge; `"contained"` lines the nav up with a centered hero.</ParamField>
+<ParamField path="topbar.githubStars" type='"live" | "build" | false'>
+  The star count in the GitHub badge, for the repo its link points at, such as
+  "★ 1.2k". The build fetches the count and puts it in the page, so it shows
+  on a static export and to readers whose network blocks GitHub. A build that
+  can't reach GitHub keeps the count from the last build that could, or shows
+  none if there wasn't one.
+
+  - `"live"` (default): the browser also fetches the current count, at most
+    once an hour per reader, even when that fails, and keeps the newest one
+    it has seen. Each reader's browser contacts `api.github.com`, which sees
+    their IP address.
+  - `"build"`: only the count from the build. Readers' browsers never contact
+    GitHub, so use this where that matters for privacy or GDPR.
+  - `false`: no count.
+
+  `<GitHubStars>` follows the same setting. The build may set `GITHUB_TOKEN`,
+  in the shell or CI (not an env file), for GitHub's higher rate limit; it's
+  used only for the build's requests to the GitHub API. For GitHub Enterprise,
+  `GITHUB_API_URL` points the build at your API instead. In GitHub Actions,
+  `GITHUB_API_URL` is set for you; on an Enterprise runner building docs for
+  a github.com repo, set it to `https://api.github.com`.
+</ParamField>
 
 ```jsonc
 "topbar": {
@@ -108,6 +140,14 @@ Navigation is a list of tabs, each with grouped pages. A tab can instead set
   ]
 }
 ```
+
+Links here, in `topbar`, `banner` and `footer`, in `footer.socials` and in
+`editUrl` follow the [rule every link does](/components#links): one to a
+`javascript:`, `data:`, `vbscript:` or `file:` URL is left out, with a
+warning that names its key, such as `footer.links[2].href`.
+- A nav item that holds `pages` stays, as a folder without a link of its own.
+- A tab links to its first page instead.
+- A menu, footer column or nav group left with no links is left out too.
 
 ### Icons, nesting and collapsing
 
@@ -178,12 +218,48 @@ to nest underneath it, as deep as you need:
   On a group: lets readers open and close the whole group from its title.
 </ParamField>
 
+<ParamField path="badge" type='"new" | "beta"'>
+  On a page: a small label after its title in the sidebar.
+</ParamField>
+
+<ParamField path="method" type="string">
+  On a page: an HTTP method shown before its title, for a hand-written
+  endpoint page. `get`, `post` and `delete` each have a colour, `put` and
+  `patch` share one, and anything else is grey.
+</ParamField>
+
 Set `"group": ""` to show a group's pages without a heading, which suits a
 sidebar that's a single list of collections.
 
 Previous/Next links, breadcrumbs and `llms.txt` all follow the sidebar,
 nested pages included. A page's breadcrumb is its tab, its group and each item
 it sits under, unless the page sets `crumbs` in its frontmatter.
+
+A link to a folder's index page is the folder: `/guides/index` is treated as
+`/guides`. `markline build` and `markline export` warn about a navigation
+link to a page that doesn't exist.
+
+Without a `docs/index.mdx`, `/` redirects to the first page in the
+navigation, so the logo still lands somewhere. A static export has no
+redirects, so there `/` needs a `docs/index.mdx` or a `public/index.html`.
+
+### Previous and next links
+
+At the foot of every docs page are links to the pages before and after it in
+the sidebar. Next is a card naming the next page, and Previous a small link
+beside it; on the last page, Previous becomes the card.
+
+- **Order** is the current tab's sidebar, top to bottom, nested pages
+  included. A folder with no `href` is skipped; its pages aren't.
+- **They stay in one tab.** The first page of a tab has no Previous link and
+  the last has no Next.
+- **Titles** are the sidebar labels, not the pages' own titles.
+- **A page that isn't in the sidebar** has neither. Landing, hub and changelog
+  pages and the API reference don't have them.
+- **Other versions and languages** follow their own navigation.
+
+No setting or frontmatter field hides or changes them: reorder the sidebar to
+change them.
 
 ## Layout
 
@@ -237,8 +313,10 @@ and fonts.
 
 <ParamField path="layout.pageActions" type='"inline" | "menu"'>
   `inline` (default) shows Copy for LLM, View as Markdown and Ask AI as links
-  under the page's lede. `menu` shows one Copy for LLM button with the others
-  in a dropdown, and moves the page's `last_updated` date beside it.
+  under the page's lede. `menu` shows a Copy for LLM button, with View as
+  Markdown and Open Markdown file in its dropdown and Ask AI as a button beside
+  it, and moves the page's `last_updated` date beside them. See
+  [Page actions](/llm-files#page-actions).
 </ParamField>
 
 <ParamField path="layout.related" type='"off" | "collection"'>
@@ -341,6 +419,9 @@ toc:
     label: Configure
 ```
 
+`toc: steps` keeps the headings and adds the title of every `<Step>` on the
+page (or use `<Steps toc>` for one list of steps).
+
 ## Footer
 
 A footer across the bottom of every page: columns of links, then a row with
@@ -382,7 +463,7 @@ The footer shows on docs, hub, landing and API reference pages and the 404
 page. Set its maximum width with `--footer-width` in `theme.cssVariables`
 (default `1120px`).
 
-### Changelog
+## Changelog
 
 Add a `changelog/` folder next to `docs/`, with one file per release, and
 Markline lists them at `/changelog`, newest first: the date in a column on
@@ -438,13 +519,69 @@ entries.
 <ParamField path="api.baseUrl" type="string">Base URL the playground sends requests to (overrides the spec's servers).</ParamField>
 <ParamField path="api.playground.mode" type='"full" | "inline" | "explorer" | "off"'>The "Try it" experience. Default `"full"`.</ParamField>
 <ParamField path="api.playground.proxy" type='"auto" | "always" | "never"'>How the playground reaches your API. `never` is required for static export.</ParamField>
+<ParamField path="api.tags" type="object">Per-tag `label`, `description`, `hidden` and `mergeInto`, keyed by the spec's tag name. See [Rename, hide and merge tags](/openapi#rename-hide-and-merge-tags).</ParamField>
+<ParamField path="api.tagOrder" type="string[]">Tags that open the API sidebar, in order.</ParamField>
+<ParamField path="api.sections" type="array">Sidebar sections, `[{ "title", "tags": [...] }]`, in order. Replaces the spec's `x-tagGroups`; `[]` turns them off. See [Group tags into sections](/openapi#group-tags-into-sections).</ParamField>
+<ParamField path="api.asyncapi" type="object">An AsyncAPI document whose WebSocket channels join the reference. `file` (default: the first of `api/asyncapi.json`, `.yaml`, `.yml`) and `perspective`: `"server"` (default) or `"client"`, for a 2.x document written from the client's side. See [WebSocket channels](/asyncapi).</ParamField>
+<ParamField path="api.hideExtensions" type="string[]">Extensions that hide an operation or field. Default `["x-hidden", "x-internal"]`.</ParamField>
+<ParamField path="api.showDeprecated" type="boolean">`false` leaves deprecated operations out. Default `true`.</ParamField>
+<ParamField path="api.auth" type="object">Auth the spec doesn't declare, e.g. `{ "header": "xi-api-key" }` or `{ "type": "bearer" }`. Used by Try it and the cURL samples.</ParamField>
+<ParamField path="api.sdkNaming" type='"auto" | "off"'>How generated SDK samples name calls. `auto` (default) uses the spec's `x-fern-sdk-group-name` / `x-fern-sdk-method-name` when present.</ParamField>
 
 See [API reference](/openapi) for the full guide — generating the reference, the live explorer, and per-resource/per-operation MDX overlays.
+
+## SEO
+
+```jsonc
+"seo": {
+  "title": "Acme API docs",
+  "titleTemplate": "%s · Acme",
+  "description": "Guides and API reference for Acme.",
+  "metadataBase": "https://docs.acme.com",
+  "ogImage": "/og.png"
+}
+```
+
+<ParamField path="seo.title" type="string">
+  The title of pages that have none of their own, such as the 404 page, and
+  the default for link previews. Unset, `name` is used.
+</ParamField>
+<ParamField path="seo.titleTemplate" type="string">
+  How pages' tab titles are written, with `%s` for the page's `title`.
+  Default `%s · <site name>`, where the site name is `seo.siteName`, else
+  `name`. A page whose title is already the site name or `seo.title`, such as
+  a home page called "Acme", shows that title alone.
+</ParamField>
+<ParamField path="seo.description" type="string">
+  The site's meta description. A page uses its own `description`, then its
+  `lede`, then this.
+</ParamField>
+<ParamField path="seo.siteName" type="string">The site name in link previews (`og:site_name`) on every page, and after each page's title in its tab unless `seo.titleTemplate` says otherwise. Default `name`.</ParamField>
+<ParamField path="seo.ogImage" type="string">
+  The image for link previews on every page: a path in `public/` or a URL.
+</ParamField>
+<ParamField path="seo.metadataBase" type="string">
+  The site's public URL, such as `https://docs.acme.com`. It makes canonical
+  links and preview images absolute, and the build needs it for
+  `sitemap.xml`, the sitemap line in `robots.txt`, absolute links in
+  [`llms.txt`](/llm-files) and the [changelog's RSS feed](#changelog). For those
+  files, the `MARKLINE_SITE_URL` [environment variable](/cli) works too.
+</ParamField>
 
 ## Integrations
 
 <ParamField path="editUrl" type="string">Base URL for "Edit this page" links; the page path is appended.</ParamField>
-<ParamField path="analytics" type="object">`plausible`, `googleAnalytics`, or `posthog`.</ParamField>
+<ParamField path="analytics" type="object">
+  One or more analytics scripts, loaded on every page:
+
+  - `plausible`: `{ domain, src? }`. `src` defaults to `https://plausible.io/js/script.js`; point it at your own Plausible's script.
+  - `googleAnalytics`: `{ measurementId }`, e.g. `G-XXXXXXX`.
+  - `posthog`: `{ apiKey, apiHost? }`. `apiHost` defaults to `https://us.i.posthog.com`.
+
+  ```jsonc
+  "analytics": { "plausible": { "domain": "docs.acme.com" } }
+  ```
+</ParamField>
 <ParamField path="feedback.enabled" type="boolean">
   Force the "Was this helpful?" widgets on or off. Omitted → shown only when an
   `endpoint` is set. See [Feedback](/feedback).
@@ -452,9 +589,36 @@ See [API reference](/openapi) for the full guide — generating the reference, t
 <ParamField path="feedback.endpoint" type="string">
   POST target for the "Was this helpful?" widgets (same JSON from docs pages and
   API resource sections). Point it at a webhook, a Sheet, your own API, or the
-  bundled [`feedback-worker`](/feedback#worker). See [Feedback](/feedback) for the
+  bundled [`feedback-worker`](/feedback#cloudflare-worker-d1). See [Feedback](/feedback) for the
   payload and deploy steps.
 </ParamField>
+
+[Ask AI](/ai#configuration) has its own page for the rest of the `ai` block.
+Its rate limits apply to the built-in `/api/ai` route, per reader:
+
+<ParamField path="ai.rateLimit.perMinute" type="number">
+  Questions a reader can ask in any 60 seconds. Default `10`. See
+  [Cost & abuse](/ai#cost-abuse).
+</ParamField>
+<ParamField path="ai.rateLimit.perDay" type="number">
+  Questions a reader can ask per UTC day. Off unless set. Over either limit,
+  the reader gets a 429 with `Retry-After`. Both take a whole number from 1 to
+  1,000,000; any other value is reported and ignored.
+</ParamField>
+<ParamField path="ai.rateLimit.trustedProxies" type="number">
+  How many proxies you run in front of Markline, from 1 to 10. Default `1`.
+  The reader is counted by the address that many entries from the right of
+  `X-Forwarded-For`. See [Which address is counted](/ai#which-address-is-counted).
+</ParamField>
+<ParamField path="ai.rateLimit.ipHeader" type="string">
+  A header your host sets to the reader's address, such as
+  `cf-connecting-ip`. When it's set, only that header is read, and if it holds
+  a list, its right-most entry. Headers that can't hold the reader's address,
+  like `x-forwarded-for` or `cookie`, are reported and ignored.
+</ParamField>
+
+Addresses are compared without `[…]` around an IPv6 address or a `:port`
+after one, and ignoring case, so a reader on several connections counts once.
 
 ## Versions & i18n
 

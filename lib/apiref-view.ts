@@ -1,11 +1,15 @@
-import type { JSONSchema, OpenAPIDoc, OpenAPIEvent, OpenAPIOperation, OpenAPITag } from "./openapi";
-import { eventAnchor, resolveSchema } from "./openapi";
+import type { JSONSchema, OpenAPIDoc, OpenAPIEvent, OpenAPIOperation, OpenAPIParameter, OpenAPITag } from "./openapi";
+import { eventAnchor, hasApiReference, resolveSchema, sampleFromSchema } from "./openapi";
 import { allResponses, codeSamples, colorizeJson, successResponse, type CodeRail } from "./openapi-codegen";
 import { buildPlaygroundSpec } from "./playground-spec";
 import { mdToHtml } from "./md-desc";
+import { hoistEndpoints } from "./apiref-payload";
+import { pageAnchors } from "@/scripts/apiref-anchors.mjs";
+import { joinUrl, type AsyncChannel } from "./asyncapi";
 import type { PlaygroundSpec } from "@/components/docs/api/playground";
 import { loadConfig, playgroundMode } from "./config";
 import { tagSlug, parseOpenApiTag, buildTagTree, segmentDisplayName, type TagTreeNode } from "./openapi-tags";
+import { normalizeField, paramField, schemaFields, type FieldView } from "./openapi-schema";
 
 // Re-export so existing imports (`@/lib/apiref-view`) keep resolving tagSlug.
 export { tagSlug, parseOpenApiTag, segmentDisplayName } from "./openapi-tags";
@@ -17,16 +21,42 @@ export { tagSlug, parseOpenApiTag, segmentDisplayName } from "./openapi-tags";
  * MDX summary is rendered separately (in the route) and passed as a node.
  */
 
-export type AttrView = {
-  name: string;
-  type: string;
-  required?: boolean;
-  optional?: boolean;
-  description?: string;
-  enums?: string[];
-};
+/** A field row: type with null stripped (`nullable` says so), nested
+ *  `children` for objects and `variants` for unions of objects. */
+export type AttrView = FieldView;
 
 export type ParamGroup = { title: string; attrs: AttrView[] };
+
+/** A message on a WebSocket channel: which way it goes, and what it carries. */
+export type ChannelMessageView = {
+  name: string;
+  direction: "send" | "receive" | "unspecified";
+  /** The description as sanitised HTML, the way a lead is, and its markdown. */
+  description?: string;
+  descriptionMd?: string;
+  deprecated?: boolean;
+  /** One line of the example, for the collapsed row. */
+  preview: string;
+  /** The whole example, colourised. */
+  html: string;
+  attrs: AttrView[];
+};
+
+/** A WebSocket channel's section on its resource page. */
+export type ChannelView = {
+  id: string;
+  title: string;
+  address: string;
+  /** The URL a client connects to: the first server, then the address. */
+  url: string;
+  deprecated?: boolean;
+  /** Rendered from markdown to sanitized HTML. */
+  lead?: string;
+  leadMd?: string;
+  /** Path parameters, query parameters and headers of the handshake. */
+  groups: ParamGroup[];
+  messages: ChannelMessageView[];
+};
 
 /** A single documented response, for the status-code switcher on a code card. */
 export type ResponseView = { status: string; label: string; tone: "g" | "r"; html: string };
@@ -39,6 +69,9 @@ export type EndpointView = {
   verb: string;
   path: string;
   baseUrl: string;
+  deprecated?: boolean;
+  /** Streams its reply (STREAM badge). */
+  streaming?: boolean;
   /** Operation description, rendered from markdown to sanitized HTML. */
   lead?: string;
   /** Raw operation description markdown, kept for the Markdown copy actions. */
@@ -60,7 +93,7 @@ export type EndpointView = {
   triggers: { name: string; id: string; tone: "g" | "r" | "n" }[];
 };
 
-export type NavOp = { id: string; verb: string | null; name: string; opId: string; evt?: "g" | "r" | "n" };
+export type NavOp = { id: string; verb: string | null; name: string; opId: string; evt?: "g" | "r" | "n"; deprecated?: boolean; streaming?: boolean };
 
 /** A routable resource (a leaf tag). When active, `ops` carries its in-page jumps. */
 export type NavResource = { kind: "resource"; name: string; slug: string; active: boolean; ops: NavOp[] };
@@ -77,6 +110,9 @@ export type NavParent = {
   children: NavTreeNode[];
 };
 export type NavTreeNode = NavResource | NavParent;
+
+/** A sidebar section: its caption (none for pages in no section) and its tree. */
+export type NavSection = { title: string | null; nav: NavTreeNode[] };
 
 export type ObjectView = { name: string; attrs: AttrView[]; sampleHtml: string };
 
@@ -99,16 +135,20 @@ export type ResourceView = {
   slug: string;
   /** Parent group display names for the header breadcrumb, e.g. ["Tools"]. */
   crumbs: string[];
+  /** The sidebar section the resource is in (x-tagGroups / api.sections), if any. */
+  section?: string;
   /** Tag description, rendered from markdown to sanitized HTML. */
   lead?: string;
   /** Raw tag description markdown, kept for the Markdown copy actions. */
   leadMd?: string;
   /** Endpoint-list card rows. */
-  endpoints: { title: string; verb: string; path: string; id: string }[];
+  endpoints: { title: string; verb: string; path: string; id: string; deprecated?: boolean; streaming?: boolean }[];
   /** Webhook / async events for this resource (`x-events`). */
   events: EventView[];
   object?: ObjectView;
   sections: EndpointView[];
+  /** The resource's WebSocket channels, after its operations. */
+  channels: ChannelView[];
 };
 
 export type SearchEntry = {
@@ -119,12 +159,13 @@ export type SearchEntry = {
   href: string;
 };
 
+/** A configured version, for the reference's version picker. The first is the default. */
 export type VersionEntry = {
+  id: string;
   label: string;
-  sub?: string;
-  href?: string;
-  current?: boolean;
-  latest?: boolean;
+  current: boolean;
+  /** The first configured version, served without a prefix. */
+  default: boolean;
 };
 
 /** Resolved event-dot coloring strategy, passed to the client for rendering.
@@ -147,17 +188,20 @@ export const DEFAULT_EVENT_PALETTE = [
 
 export type ApiRefView = {
   title: string;
-  version: string;
-  versionLabel: string;
   /** Route base for all api-reference links: "/api-reference" for the default
    *  version, "/api-reference/<id>" for a non-default version. */
   base: string;
   servers: string[];
   nav: NavTreeNode[];
+  /** `nav` split under section captions; one uncaptioned section when there are none. */
+  navSections: NavSection[];
   resource: ResourceView;
   /** Command-palette index across all resources. */
   search: SearchEntry[];
-  /** Version selector entries (spec version, or config versions when present). */
+  /** Every operation, for the Try it endpoint switcher. Sent once per page;
+   *  the sections' playground specs leave it out. */
+  endpoints: NonNullable<PlaygroundSpec["endpoints"]>;
+  /** The configured versions, when there are two or more; else empty and no picker. */
   versions: VersionEntry[];
   /** How to color event status dots (status / palette / none). */
   eventColors: EventColors;
@@ -171,8 +215,23 @@ const VERB: Record<string, string> = {
   delete: "DEL",
 };
 
-function anchorFor(op: OpenAPIOperation): string {
-  return tagSlug(op.summary ?? op.operationId) || op.operationId;
+
+/**
+ * Each operation's id on its resource's page: its own slug, with
+ * repeats numbered and the page's own ids (the resource, its object, its endpoint
+ * list and its events) left alone. Everything that links to an operation uses it.
+ */
+export function operationAnchors(tag: OpenAPITag, doc: Pick<OpenAPIDoc, "webhooks">): Map<OpenAPIOperation | AsyncChannel, string> {
+  const slug = tagSlug(tag.name);
+  // The page's events, by the one rule the build uses too (pageEvents, set by normalize).
+  const events = (tag.events ?? []).map((e) => e.name);
+  // Operations, then the resource's WebSocket channels: one set of ids, none repeated.
+  const channels = tag.channels ?? [];
+  const ids = pageAnchors(slug, tag.operations, channels, events.map(eventAnchor));
+  return new Map<OpenAPIOperation | AsyncChannel, string>([
+    ...tag.operations.map((op, i) => [op, ids.operations[i]] as const),
+    ...channels.map((c, i) => [c, ids.channels[i]] as const),
+  ]);
 }
 
 export function displayName(s: string): string {
@@ -185,30 +244,13 @@ export function displayName(s: string): string {
     .join(" ");
 }
 
-function describeType(schema?: JSONSchema): string {
-  if (!schema) return "any";
-  if (schema.enum) return "enum";
-  if (schema.type === "array") return `array<${describeType(schema.items)}>`;
-  if (Array.isArray(schema.type)) return schema.type.join(" | ");
-  if (typeof schema.type === "string") {
-    return schema.nullable ? `${schema.type} · nullable` : schema.type;
-  }
-  if (schema.oneOf || schema.anyOf) return "oneOf";
-  return "object";
+function attrsFromSchema(schema: JSONSchema | undefined, root: unknown): AttrView[] {
+  return schemaFields(schema ? resolveSchema(schema, root) : undefined);
 }
 
-function attrsFromSchema(schema: JSONSchema | undefined, root: unknown): AttrView[] {
-  const resolved = schema ? resolveSchema(schema, root) : undefined;
-  if (!resolved?.properties) return [];
-  const required = new Set(resolved.required ?? []);
-  return Object.entries(resolved.properties).map(([name, s]) => ({
-    name,
-    type: describeType(s),
-    required: required.has(name),
-    optional: !required.has(name),
-    description: s.description,
-    enums: s.enum?.map((e) => String(e)),
-  }));
+/** A path/query parameter row. */
+function paramAttr(p: OpenAPIParameter, root: unknown, required: boolean): AttrView {
+  return paramField({ ...p, schema: p.schema ? resolveSchema(p.schema, root) : undefined }, required);
 }
 
 /**
@@ -244,13 +286,7 @@ function paramGroups(op: OpenAPIOperation, root: unknown): ParamGroup[] {
   if (op.parameters.path.length) {
     groups.push({
       title: "Path parameters",
-      attrs: op.parameters.path.map((p) => ({
-        name: p.name,
-        type: describeType(p.schema),
-        required: true,
-        description: p.description,
-        enums: p.schema?.enum?.map((e) => String(e)),
-      })),
+      attrs: op.parameters.path.map((p) => ({ ...paramAttr(p, root, true), optional: undefined })),
     });
   }
   if (op.requestBody?.schema) {
@@ -260,17 +296,54 @@ function paramGroups(op: OpenAPIOperation, root: unknown): ParamGroup[] {
   if (op.parameters.query.length) {
     groups.push({
       title: "Query parameters",
-      attrs: op.parameters.query.map((q) => ({
-        name: q.name,
-        type: describeType(q.schema),
-        required: q.required,
-        optional: !q.required,
-        description: q.description,
-        enums: q.schema?.enum?.map((e) => String(e)),
-      })),
+      attrs: op.parameters.query.map((q) => paramAttr(q, root, !!q.required)),
     });
   }
   return groups;
+}
+
+/** The handshake's parameters and the messages, ready to render. */
+const DIRECTION_ORDER = { send: 0, receive: 1, unspecified: 2 } as const;
+
+export { joinUrl };
+
+function buildChannel(c: AsyncChannel, id: string, root: unknown): ChannelView {
+  const groups: ParamGroup[] = [];
+  if (c.parameters.length) {
+    groups.push({
+      title: "Path parameters",
+      attrs: c.parameters.map((p) => ({ ...paramField({ name: p.name, description: p.description, schema: p.schema }, true), optional: undefined })),
+    });
+  }
+  const query = attrsFromSchema(c.query, root);
+  if (query.length) groups.push({ title: "Query parameters", attrs: query });
+  const headers = attrsFromSchema(c.headers, root);
+  if (headers.length) groups.push({ title: "Headers", attrs: headers });
+  return {
+    id,
+    title: c.title ?? c.address,
+    address: c.address,
+    url: joinUrl(c.servers[0] ?? "", c.address),
+    deprecated: c.deprecated,
+    lead: mdToHtml(c.description),
+    leadMd: c.description,
+    groups,
+    // What the client sends first, then what it receives, each in the document's order.
+    messages: [...c.messages].sort((a, b) => DIRECTION_ORDER[a.direction] - DIRECTION_ORDER[b.direction]).map((m) => {
+      const sample = m.examples.length ? m.examples[0] : m.payload ? sampleFromSchema(m.payload, root) : null;
+      const line = sample === null || sample === undefined ? "" : JSON.stringify(sample);
+      return {
+        name: m.title ?? m.name,
+        direction: m.direction,
+        description: mdToHtml(m.description ?? m.summary),
+        descriptionMd: m.description ?? m.summary,
+        deprecated: m.deprecated,
+        preview: line.length > 90 ? `${line.slice(0, 89)}…` : line,
+        html: sample === null || sample === undefined ? "" : colorizeJson(sample),
+        attrs: attrsFromSchema(m.payload, root),
+      };
+    }),
+  };
 }
 
 function buildEndpoint(
@@ -280,10 +353,11 @@ function buildEndpoint(
   baseUrl: string,
   langs: ReadonlyArray<"curl" | "node" | "python" | "go">,
   interactive: boolean,
-  base = "/api-reference",
+  base: string,
+  anchor: string,
 ): EndpointView {
   const groups = paramGroups(op, root);
-  const code = codeSamples(op, doc, root, baseUrl, langs);
+  const code = codeSamples(op, doc, root, baseUrl, langs, { sdkNaming: loadConfig().api.sdkNaming });
   const response = successResponse(op, root) ?? undefined;
   const responses = allResponses(op, root);
   const hasBearer = op.security.some((s) => s.scheme.type === "http" && s.scheme.scheme === "bearer");
@@ -300,13 +374,15 @@ function buildEndpoint(
   else if (op.parameters.query[0]) field = { label: `Query · ${op.parameters.query[0].name}`, value: "" };
 
   return {
-    id: anchorFor(op),
+    id: anchor,
     opId: op.operationId,
     summary: op.summary ?? op.operationId,
     method: op.method,
     verb: VERB[op.method] ?? op.method.toUpperCase(),
     path: op.path,
     baseUrl,
+    deprecated: op.deprecated,
+    streaming: op.streaming,
     lead: mdToHtml(op.description),
     leadMd: op.description,
     groups,
@@ -361,15 +437,21 @@ export function buildApiRefView(doc: OpenAPIDoc, root: unknown, activeSlug?: str
   // Full event catalog for the active resource (tag events + matching root
   // webhooks, with emittedBy). Shared by the nav jumps and the Events tab.
   const events = buildResourceEvents(activeTag, doc, root);
+  // One id per operation on this page; every link to an operation uses it.
+  const anchors = activeTag ? operationAnchors(activeTag, doc) : new Map<OpenAPIOperation, string>();
   const activeOps: NavOp[] = activeTag
     ? [
-        { id: tagSlug(activeTag.name), verb: null, name: activeParsed!.displayName, opId: "" },
+        // No jump to the resource's intro here: its heading above is that jump,
+        // so the resource's name isn't listed twice.
         ...activeTag.operations.map((op) => ({
-          id: anchorFor(op),
+          id: anchors.get(op)!,
           verb: VERB[op.method] ?? op.method.toUpperCase(),
           name: op.summary ?? op.operationId,
           opId: op.operationId,
+          deprecated: op.deprecated,
+          streaming: op.streaming,
         })),
+        ...(activeTag.channels ?? []).map((c) => ({ id: anchors.get(c)!, verb: "WSS", name: c.title ?? c.address, opId: "", deprecated: c.deprecated })),
         ...events.map((ev) => ({ id: ev.id, verb: null, name: ev.name, opId: "", evt: ev.tone })),
       ]
     : [];
@@ -391,7 +473,15 @@ export function buildApiRefView(doc: OpenAPIDoc, root: unknown, activeSlug?: str
       children,
     };
   };
-  const nav: NavTreeNode[] = buildTagTree(doc.tags.map((t) => t.name), labels).map(toNav);
+  // Each section's pages as their own tree, under its caption; the pages in no
+  // section follow, uncaptioned. Without sections it's the one uncaptioned tree.
+  const docSections = doc.sections ?? [];
+  const inSection = new Set(docSections.flatMap((s) => s.tags));
+  const navSections: NavSection[] = [
+    ...docSections.map((s) => ({ title: s.title, nav: buildTagTree(s.tags, labels).map(toNav) })),
+    { title: null, nav: buildTagTree(doc.tags.map((t) => t.name).filter((n) => !inSection.has(n)), labels).map(toNav) },
+  ].filter((s) => s.nav.length);
+  const nav: NavTreeNode[] = navSections.flatMap((s) => s.nav);
 
   const objSchema = activeTag ? pickObjectSchema(activeTag.operations, root) : undefined;
   const objAttrs = attrsFromSchema(objSchema, root);
@@ -409,29 +499,44 @@ export function buildApiRefView(doc: OpenAPIDoc, root: unknown, activeSlug?: str
     name: activeParsed ? activeParsed.displayName : "API",
     slug: tagSlug(activeTag?.name ?? ""),
     crumbs: activeParsed?.parentDisplayNames ?? [],
+    section: activeTag ? (doc.sections ?? []).find((sec) => sec.tags.includes(activeTag.name))?.title : undefined,
     lead: mdToHtml(activeTag?.description),
     leadMd: activeTag?.description,
-    endpoints: (activeTag?.operations ?? []).map((op) => ({
-      title: op.summary ?? op.operationId,
-      verb: VERB[op.method] ?? op.method.toUpperCase(),
-      path: op.path,
-      id: anchorFor(op),
-    })),
+    endpoints: [
+      ...(activeTag?.operations ?? []).map((op) => ({
+        title: op.summary ?? op.operationId,
+        verb: VERB[op.method] ?? op.method.toUpperCase(),
+        path: op.path,
+        id: anchors.get(op)!,
+        deprecated: op.deprecated,
+        streaming: op.streaming,
+      })),
+      ...(activeTag?.channels ?? []).map((c) => ({
+        title: c.title ?? c.address,
+        verb: "WSS",
+        path: c.address,
+        id: anchors.get(c)!,
+        deprecated: c.deprecated,
+      })),
+    ],
     events,
     object,
-    sections: (activeTag?.operations ?? []).map((op) => buildEndpoint(op, doc, root, baseUrl, langs, interactive, base)),
+    sections: [],
+    channels: (activeTag?.channels ?? []).map((c) => buildChannel(c, anchors.get(c)!, root)),
   };
+  const hoisted = hoistEndpoints<ApiRefView["endpoints"][number], EndpointView>((activeTag?.operations ?? []).map((op) => buildEndpoint(op, doc, root, baseUrl, langs, interactive, base, anchors.get(op)!)));
+  resource.sections = hoisted.sections;
 
   return {
     title: doc.info.title || "API reference",
-    version: doc.info.version,
-    versionLabel: versionPillLabel(doc.info.version),
     base,
     servers: doc.servers.map((s) => s.url),
     nav,
+    navSections,
     resource,
     search: buildSearchIndex(doc, base),
-    versions: buildVersions(doc, variantId),
+    endpoints: hoisted.endpoints,
+    versions: versionEntries(loadConfig().versions, variantId, (id, i) => hasApiReference(i === 0 ? undefined : id)),
     eventColors: ((): EventColors => {
       const mode = api.events?.dots ?? "palette";
       const palette = api.events?.palette?.length ? api.events.palette : DEFAULT_EVENT_PALETTE;
@@ -461,13 +566,23 @@ function buildSearchIndex(doc: OpenAPIDoc, base = "/api-reference"): SearchEntry
       snippet: tag.description || `${name} resource and its endpoints.`,
       href: `${base}/${slug}#${slug}`,
     });
+    const anchors = operationAnchors(tag, doc);
     for (const op of tag.operations) {
       out.push({
         title: op.summary ?? op.operationId,
         crumbs: [...groupCrumbs, name],
         snippet: op.description || `${op.method.toUpperCase()} ${op.path}`,
         verb: (VERB[op.method] ?? op.method.toUpperCase()).toLowerCase(),
-        href: `${base}/${slug}#${anchorFor(op)}`,
+        href: `${base}/${slug}#${anchors.get(op)}`,
+      });
+    }
+    for (const c of tag.channels ?? []) {
+      out.push({
+        title: c.title ?? c.address,
+        crumbs: [...groupCrumbs, name],
+        snippet: c.description || `WebSocket ${c.address}`,
+        verb: "wss",
+        href: `${base}/${slug}#${anchors.get(c)}`,
       });
     }
     for (const ev of tag.events ?? []) {
@@ -511,28 +626,22 @@ function buildEventView(ev: OpenAPIEvent, root: unknown): EventView {
 
 /**
  * The resource's full event catalog: the tag's merged `x-events`/`callbacks`
- * (already on `tag.events`) plus any root `webhooks`/`x-webhooks` tagged for this
+ * and any root `webhooks`/`x-webhooks` tagged for this (all on `tag.events`, by pageEvents)
  * resource, with `emittedBy` back-links derived from each operation's events.
  */
 function buildResourceEvents(activeTag: OpenAPITag | undefined, doc: OpenAPIDoc, root: unknown): EventView[] {
   if (!activeTag) return [];
 
+  // The page's events, by the one rule the build uses too (pageEvents, in normalize).
   const merged = new Map<string, OpenAPIEvent>();
-  for (const ev of activeTag.events) merged.set(ev.name, ev);
-  for (const wh of doc.webhooks) {
-    if (!wh.tags.includes(activeTag.name)) continue;
-    const prev = merged.get(wh.name);
-    merged.set(
-      wh.name,
-      prev ? { ...wh, ...prev, payloadSchema: prev.payloadSchema ?? wh.payloadSchema, guideHref: prev.guideHref ?? wh.guideHref } : wh,
-    );
-  }
+  for (const ev of activeTag.events ?? []) merged.set(ev.name, ev);
 
   // Which operations emit each event (from per-operation events).
+  const anchors = operationAnchors(activeTag, doc);
   const emittedBy = new Map<string, { title: string; id: string; verb: string }[]>();
   for (const op of activeTag.operations) {
     for (const ev of op.events) {
-      const id = anchorFor(op);
+      const id = anchors.get(op)!;
       const list = emittedBy.get(ev.name) ?? [];
       if (!list.some((e) => e.id === id)) {
         list.push({ title: op.summary ?? op.operationId, id, verb: VERB[op.method] ?? op.method.toUpperCase() });
@@ -547,36 +656,21 @@ function buildResourceEvents(activeTag: OpenAPITag | undefined, doc: OpenAPIDoc,
 }
 
 /**
- * Version-pill label. For numeric-major semver ("1.4.2") it shows the major as
- * "v1"; for anything else — notably a date-style version like "2025-06-01" — it
- * uses the version verbatim, so we never render the redundant "v2025-06-01".
+ * The version picker's entries: the configured versions that have an API
+ * reference (`hasSpec`), labelled from config, with the one this page is in
+ * marked. Fewer than two means nothing to pick, so no picker; the spec's own
+ * `info.version` isn't a version of the site.
  */
-export function versionPillLabel(version?: string): string {
-  if (!version) return "v1";
-  const major = version.split(".")[0];
-  return /^\d+$/.test(major) ? `v${major}` : version;
-}
-
-function buildVersions(doc: OpenAPIDoc, variantId?: string): VersionEntry[] {
-  const cfg = loadConfig();
-  if (cfg.versions && cfg.versions.length > 1) {
-    return cfg.versions.map((v, i) => {
-      const isDefault = i === 0;
-      const active = isDefault ? !variantId : v.id === variantId;
-      return {
-        label: v.label ?? v.id,
-        sub: isDefault ? "Default" : undefined,
-        href: isDefault ? "/api-reference" : `/api-reference/${v.id}`,
-        current: active,
-        latest: isDefault,
-      };
-    });
-  }
-  const label = versionPillLabel(doc.info.version);
-  // Only carry a sub-line when it adds information (semver → "v1 · 1.4.2"); a
-  // date version is shown once, never as "2025-06-01 · 2025-06-01".
-  const sub = doc.info.version && doc.info.version !== label ? doc.info.version : undefined;
-  return [{ label, sub, current: true, latest: true }];
+export function versionEntries(
+  versions: { id: string; label?: string }[] | undefined,
+  variantId?: string,
+  hasSpec: (id: string, index: number) => boolean = () => true,
+): VersionEntry[] {
+  const entries = (versions ?? [])
+    .map((v, i) => ({ v, i }))
+    .filter(({ v, i }) => hasSpec(v.id, i))
+    .map(({ v, i }) => ({ id: v.id, label: v.label || v.id, current: i === 0 ? !variantId : v.id === variantId, default: i === 0 }));
+  return entries.length < 2 ? [] : entries;
 }
 
 function singularDisplay(tag: string): string {
@@ -595,8 +689,9 @@ function objectSample(schema: JSONSchema | undefined, root: unknown): unknown {
   return out;
 }
 
-function leaf(schema: JSONSchema | undefined): unknown {
-  if (!schema) return null;
+function leaf(raw: JSONSchema | undefined): unknown {
+  if (!raw) return null;
+  const schema = normalizeField(raw).schema;
   if (schema.example !== undefined) return schema.example;
   if (schema.enum?.length) return schema.enum[0];
   if (schema.default !== undefined) return schema.default;

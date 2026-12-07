@@ -1,10 +1,11 @@
 import Link from "next/link";
+import { safeHref } from "@/scripts/safe-href.mjs";
 import { Image, ProseImage } from "./prose-image";
 import { Audio, AudioGroup } from "./audio";
-import { slugify } from "@/lib/toc";
 import type { MDXComponents } from "mdx/types";
 import { Callout, DocsH2, DocsP } from "./page";
 import { CodeBlock, type CodeSnippet } from "./code-block";
+import { CodeGroup } from "./code-group";
 import { EndpointList } from "./api/endpoint-list";
 import {
   Note, Info, Tip, Check, Warning, Danger,
@@ -16,10 +17,12 @@ import {
   Eyebrow, SectionHead, StatStrip, Stat, Bento, BentoCard,
 } from "@/components/landing/landing";
 import { MarklineHome } from "@/components/landing/home/markline-home";
+import { GitHubStarsLink } from "@/components/github-stars";
+import { statKey } from "@/lib/github-stars";
+import { bakedStat, homeStats, starsMode } from "@/lib/github-stars-baked";
 
-/** A heading's visible text, however it's nested (code, bold, links), so
- *  its id matches the one lib/toc.ts gives it in "On this page". */
-export function textOf(node: React.ReactNode): string {
+/** An element's visible text, however it's nested (code, bold, links). */
+function textOf(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(textOf).join("");
   if (node && typeof node === "object" && "props" in node) {
@@ -66,17 +69,19 @@ export function Paths({ children }: { children: React.ReactNode }) {
 export function Path({
   num, href, arrow, title, children,
 }: { num: number; href: string; arrow: string; title: string; children: React.ReactNode }) {
-  return (
-    <Link href={href} className="ml-path-card">
+  const to = safeHref(href);
+  const inner = (
+    <>
       <span className="ml-path-num">{num}</span>
       <h3>{title}</h3>
       <div className="ml-path-desc">{children}</div>
-      <span className="ml-path-arrow">{arrow}</span>
-    </Link>
+      {to && <span className="ml-path-arrow">{arrow}</span>}
+    </>
   );
+  return to ? <Link href={to} className="ml-path-card">{inner}</Link> : <div className="ml-path-card">{inner}</div>;
 }
 
-type Verb = "POST" | "GET" | "DELETE";
+type Verb = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export function ApiRefs({ items }: { items: { verb: Verb; ep: string; desc?: string; href: string }[] }) {
   return (
@@ -92,15 +97,13 @@ export function ApiRefs({ items }: { items: { verb: Verb; ep: string; desc?: str
   );
 }
 
+/** Deprecated, and going in a later release: `<Callout title="…" icon="…">`
+ *  does the same. The docs page warns where it's still used. */
 export function MigrationCallout({ children }: { children?: React.ReactNode }) {
   return (
-    <div className="ml-migrate">
-      <span className="ml-migrate-badge">↗</span>
-      <div>
-        <strong>Migrating from OpenAI?</strong>
-        <div className="ml-migrate-body">{children}</div>
-      </div>
-    </div>
+    <Callout title="Migrating from OpenAI?" icon="↗">
+      {children}
+    </Callout>
   );
 }
 
@@ -108,19 +111,31 @@ export function MigrationCallout({ children }: { children?: React.ReactNode }) {
 export { Callout, CodeBlock };
 export type { CodeSnippet };
 
+/** `<GitHubStars repo="owner/name" />`: the repo's star count, as the topbar
+ *  badge shows it (topbar.githubStars). Nothing for a repo it can't read. */
+function GitHubStars({ repo }: { repo?: string }) {
+  const key = repo ? statKey("stars", repo) : undefined;
+  if (!repo || !key) return null;
+  return <GitHubStarsLink repo={repo} statKey={key} baked={bakedStat(key)} mode={starsMode()} />;
+}
+
 /* ── MDX components map (passed to <MDXRemote components={…} />) ── */
 
 export const mdxComponents: MDXComponents = {
   // Prose elements are styled structurally by app/docs.css (.docs-prose …) so
-  // they stay token-driven and theme-aware; the components only carry anchor ids.
+  // they stay token-driven and theme-aware; the components only carry anchor ids,
+  // which remarkTocIds gives the ## and ### headings.
   h1: ({ children }) => <h1 className="docs-h1">{children}</h1>,
-  h2: ({ children }) => <DocsH2 id={slugify(textOf(children))}>{children}</DocsH2>,
-  h3: ({ children }) => <h3 id={slugify(textOf(children)) || undefined}>{children}</h3>,
+  h2: ({ id, children }) => <DocsH2 id={id}>{children}</DocsH2>,
+  h3: ({ id, children }) => <h3 id={id}>{children}</h3>,
   p: ({ children }) => <DocsP>{children}</DocsP>,
   ul: ({ children }) => <ul>{children}</ul>,
   ol: ({ children }) => <ol>{children}</ol>,
   li: ({ children }) => <li>{children}</li>,
-  a: ({ href, children }) => <Link href={href ?? "#"}>{children}</Link>,
+  a: ({ href, children }) => {
+    const to = safeHref(href);
+    return to ? <Link href={to}>{children}</Link> : <span>{children}</span>;
+  },
   // Bold text that reads like a menu route ("Teach → Playbooks") is one.
   strong: ({ children }) =>
     typeof children === "string" && /\s(?:›|→)\s/.test(children) ? <MenuPath>{children}</MenuPath> : <strong>{children}</strong>,
@@ -168,6 +183,7 @@ export const mdxComponents: MDXComponents = {
   // Rich custom blocks available in any MDX page
   Callout,
   CodeBlock,
+  CodeGroup,
   Paths,
   Path,
   MenuPath,
@@ -213,5 +229,7 @@ export const mdxComponents: MDXComponents = {
   Stat,
   Bento,
   BentoCard,
-  MarklineHome,
+  // Markline's own home page, with the build's GitHub and npm numbers.
+  MarklineHome: () => <MarklineHome stats={homeStats()} />,
+  GitHubStars,
 };

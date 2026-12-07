@@ -1,3 +1,4 @@
+import { fullCodeText } from "./code-cut";
 /* ── doc-action Markdown generator (from a section's DOM) ── */
 export function apiSecToMarkdown(sec: Pick<HTMLElement, "querySelector" | "querySelectorAll" | "textContent">): string {
   const clean = (s?: string | null) => (s || "").replace(/\s+/g, " ").trim();
@@ -15,9 +16,12 @@ export function apiSecToMarkdown(sec: Pick<HTMLElement, "querySelector" | "query
     attrs.forEach((a) => {
       const k = a.querySelector(".ak");
       const t = a.querySelector(".at");
-      const req = a.querySelector(".req");
+      const req = a.querySelector(":scope > .ah .req");
       const d = a.querySelector(".ad");
-      md += "- `" + clean(k?.textContent) + "` (" + clean(t?.textContent) + (req ? ", required" : "") + ") — " + clean(d?.textContent) + "\n";
+      // Nested rows indent under their parent, so the list keeps its shape.
+      let depth = 0;
+      for (let p = a.parentElement?.closest(".attr"); p; p = p.parentElement?.closest(".attr")) depth++;
+      md += "  ".repeat(depth) + "- `" + clean(k?.textContent) + "` (" + clean(t?.textContent) + (req ? ", required" : "") + ") — " + clean(d?.textContent) + "\n";
     });
     md += "\n";
   }
@@ -32,6 +36,7 @@ export function apiSecToMarkdown(sec: Pick<HTMLElement, "querySelector" | "query
     md += "\n";
   }
   const pre = sec.querySelector(".code-card pre, .ex-resp pre");
-  if (pre && /object/i.test(h?.textContent || "")) md += "```json\n" + (pre.textContent || "").trim() + "\n```\n";
+  // The whole sample, even when its card shows only the first lines.
+  if (pre && /object/i.test(h?.textContent || "")) md += "```json\n" + fullCodeText(pre).trim() + "\n```\n";
   return md.trim();
 }

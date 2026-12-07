@@ -329,6 +329,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
 - **Search and LLM links to a WebSocket channel titled like one of its page's
   events** ("Event done" beside the event `done`) land on the channel, numbered
   past the event as the page numbers it.
+- **Breadcrumbs under a base path.** With `MARKLINE_BASE_PATH`, the
+  breadcrumbs of guide pages and per-operation API pages linked outside the
+  site (`/quickstart` instead of `/repo/quickstart`). They're `next/link`
+  links now, which add the base path.
 
 ## 0.1.8
 

@@ -66,7 +66,7 @@ export function DocsPage({
               <span key={i} className="bc-seg">
                 {i > 0 && <span className="sep" aria-hidden>{crumbStyle === "chevron" ? ChevronSep : "/"}</span>}
                 {c.href ? (
-                  <a href={pathHref(c.href)}>{c.label}</a>
+                  <Link href={pathHref(c.href)}>{c.label}</Link>
                 ) : (
                   <span className={i === crumbs.length - 1 ? "cur" : undefined}>{c.label}</span>
                 )}

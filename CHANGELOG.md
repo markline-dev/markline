@@ -104,7 +104,7 @@ All notable changes to `@markline/markline` and `@markline/create`.
 - **Site language.** `lang` in markline.json sets the pages' `<html lang>`
   for a site written in one language other than English, without setting up
   `i18n`. A site with a single locale now uses that locale's id too (it got
-  `en` before).
+  `en` before). A site with several locales keeps its locales' ids.
 
 ### Changed
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI

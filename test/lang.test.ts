@@ -19,6 +19,12 @@ test("htmlLang uses the default locale, even when it's the only one", () => {
   assert.equal(htmlLang({ i18n: { locales: [locale("es"), locale("en")] } }), "es");
 });
 
-test("lang wins over the default locale", () => {
-  assert.equal(htmlLang({ lang: "es-MX", i18n: { locales: [locale("es"), locale("en")] } }), "es-MX");
+test("lang wins over a single locale", () => {
+  assert.equal(htmlLang({ lang: "es-MX", i18n: { locales: [locale("es")] } }), "es-MX");
+});
+
+test("a site with several locales keeps the default locale's id, whatever lang says", () => {
+  // The language switcher sets the current locale's id after hydration, so a
+  // lang here would only last until then.
+  assert.equal(htmlLang({ lang: "es-MX", i18n: { locales: [locale("es"), locale("en")] } }), "es");
 });

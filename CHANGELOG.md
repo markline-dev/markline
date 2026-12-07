@@ -101,6 +101,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
   YAML `api.asyncapi.file`) is read like `asyncapi.json`: as plain data, with
   aliases capped and repeated keys refused, and a broken one named with its
   line. `yaml` is now a direct dependency, at the version already installed.
+- **The API sidebar on per-operation pages.** A deep link to an operation
+  (`/api-reference/<operationId>`) now shows the same sidebar as its tag page,
+  with the operation highlighted and links to the other operations, so readers
+  arriving from search or a shared link keep the menu.
 
 ### Changed
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI

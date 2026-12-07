@@ -12,12 +12,15 @@
  */
 
 /**
- * URL slug for a tag — lowercased, runs of non-alphanumerics collapsed to a
- * single dash. Computed from the *full* raw tag, so existing links keep working
+ * URL slug for a tag — accents dropped from their letters ("Créditos" →
+ * "creditos", not "cr-ditos"), lowercased, runs of non-alphanumerics collapsed
+ * to a single dash. Computed from the *full* raw tag, so existing links keep working
  * ("billing/invoices" → "billing-invoices").
  */
 export function tagSlug(s: string): string {
   return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");

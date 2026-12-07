@@ -12,7 +12,8 @@ import { pageAnchors } from "./apiref-anchors.mjs";
 import { eventAnchor, pageEvents } from "./openapi-events.mjs";
 import { pruneSpec } from "./openapi-prune.mjs";
 
-const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+// Same rule as tagSlug in lib/openapi-tags.ts (accents dropped from their letters).
+const slug = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 /** `api.asyncapi.file` under `dir` (the content root, or a version's folder), else the first of `api/asyncapi.json`, `.yaml`, `.yml` there. */
 export function asyncApiFile(dir, api) {

@@ -15,6 +15,12 @@ test("tagSlug collapses non-alphanumerics, keeping the full path", () => {
   assert.equal(tagSlug("admin/api/keys"), "admin-api-keys");
 });
 
+test("tagSlug drops accents from their letters instead of splitting the word", () => {
+  assert.equal(tagSlug("Créditos y Saldo"), "creditos-y-saldo");
+  assert.equal(tagSlug("Verificación OTP"), "verificacion-otp");
+  assert.equal(tagSlug("Über/Zahlungen"), "uber-zahlungen");
+});
+
 test("segmentDisplayName ignores Object.prototype names in the acronym map", () => {
   assert.equal(segmentDisplayName("constructor"), "Constructor");
   assert.equal(segmentDisplayName("to-string"), "To String");

@@ -8,7 +8,8 @@ const METHODS = ["get", "post", "put", "patch", "delete", "options", "head"];
 
 export const DEFAULT_HIDE_EXTENSIONS = ["x-hidden", "x-internal"];
 
-const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+// Same rule as tagSlug in lib/openapi-tags.ts (accents dropped from their letters).
+const slug = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 /** What an AsyncAPI document adds to the plan: nothing, without one. */
 export const NO_EXTRAS = { pages: [], groups: undefined, known: [], labels: {}, descriptions: {}, warnings: [] };

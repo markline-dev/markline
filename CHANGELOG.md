@@ -329,6 +329,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
 - **Search and LLM links to a WebSocket channel titled like one of its page's
   events** ("Event done" beside the event `done`) land on the channel, numbered
   past the event as the page numbers it.
+- **Accented tag names get readable URLs.** A tag like `Créditos y Saldo` now
+  has the page `/api-reference/creditos-y-saldo` (it was `cr-ditos-y-saldo`),
+  and its `api/sections/` file, the sitemap and `llms.txt` follow. Sites with
+  such a tag should redirect the old URL.
 
 ## 0.1.8
 

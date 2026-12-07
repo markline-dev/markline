@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { contentRoot } from "./paths";
+import { limitOf, MAX_LIMIT } from "./ai/rate-limit";
+import { hrefAsPath } from "@/scripts/url-path.mjs";
+import { BLOCKED_LINKS, quoteHref, safeHref } from "@/scripts/safe-href.mjs";
+import { MAX_PROXIES, validIpHeader, validProxies } from "./ai/client-ip";
+import type { TagOverride } from "./openapi-tag-config";
 import { checkTemplateVersions, deepMerge, loadTemplateChain, templateCss, templateOptions } from "./templates";
 
 /**
@@ -182,6 +187,49 @@ export type ApiConfig = {
    * extension (which override the generated ones).
    */
   codeSamples?: ("curl" | "node" | "python" | "go")[];
+  /**
+   * Per-tag overrides, keyed by the tag's name in the spec: `label` (sidebar
+   * name, URL unchanged), `description`, `hidden` (the operations file under
+   * their next tag, or drop out), and `mergeInto` (file the operations under
+   * another tag; a name the spec doesn't declare renames the page and URL).
+   */
+  tags?: Record<string, TagOverride>;
+  /** Tags shown first, in this order; the rest keep spec order. */
+  tagOrder?: string[];
+  /**
+   * Sidebar sections: a caption over the tags listed under it, in this order.
+   * Replaces the spec's `x-tagGroups`; `[]` turns those off.
+   */
+  sections?: { title: string; tags: string[] }[];
+  /**
+   * The AsyncAPI document of the API's WebSocket channels. `file` is relative to
+   * the content root (default: the first of `api/asyncapi.json`, `.yaml`, `.yml`). `perspective` says which side a
+   * 2.x document is written from: "server" (the spec's: `publish` is what clients
+   * send) or "client" (`publish` is what the server sends). 3.0 isn't affected.
+   */
+  asyncapi?: { file?: string; perspective?: "server" | "client" };
+  /**
+   * Operation extensions that hide an operation when truthy. Replaces the
+   * default `["x-hidden", "x-internal"]`; e.g. add `"x-fern-ignore"`.
+   */
+  hideExtensions?: string[];
+  /** `false` leaves deprecated operations out. Default true (shown, badged). */
+  showDeprecated?: boolean;
+  /**
+   * Auth for a spec that doesn't declare it (or declares it wrongly). Replaces
+   * the spec's security schemes, so Try it and the cURL samples send it:
+   * `{ "header": "xi-api-key" }` for an API-key header, `{ "type": "bearer" }`
+   * for `Authorization: Bearer`.
+   */
+  auth?: { type?: "apiKey" | "bearer"; header?: string; description?: string };
+  /**
+   * How the generated Node/Python/Go samples name SDK calls:
+   * - "auto" (default): use the operation's `x-fern-sdk-group-name` and
+   *   `x-fern-sdk-method-name` when present (`client.text_to_speech.convert`),
+   *   else the tag + HTTP-verb naming.
+   * - "off": always the tag + HTTP-verb naming.
+   */
+  sdkNaming?: "auto" | "off";
   playground?: {
     /**
      * Which "Try it" surfaces to render:
@@ -205,21 +253,38 @@ export type ApiConfig = {
   events?: {
     /**
      * How event status dots are colored:
-     * - "palette" (default): a distinct, stable color per event drawn from
-     *   `palette` — colors by identity, not status, so every event is separable.
-     * - "status": green/amber/neutral inferred from the event name
-     *   (success / failure-or-terminal / neutral).
+     * - "palette" (default): a color per event from `palette`, by identity,
+     *   not status, so neighbouring events are told apart.
+     * - "status": inferred from the event name (lib/apiref-view.ts eventTone):
+     *   green for success-like names, orange for failure-or-terminal ones,
+     *   neutral otherwise.
      * - "none": no color (all neutral).
      */
     dots?: "status" | "palette" | "none";
     /**
-     * Colors for `dots: "palette"`, any CSS color or `var(--token)`. An event is
-     * mapped to one entry by a stable hash of its name. Defaults to the brand
-     * palette (`--c-purple`, `--c-cyan`, …).
+     * Colors for `dots: "palette"`, any CSS color or `var(--token)`. They're
+     * given out in order along each resource's event list (lib/apiref-view.ts);
+     * a hash of the name picks one only in the browser, for an event outside
+     * that list. Defaults to the brand palette (`--c-purple`, `--c-cyan`, …).
      */
     palette?: string[];
   };
 };
+
+/** The site's name in tab titles and link previews: seo.siteName, else name. */
+export function siteName(config: Pick<MarklineConfig, "name" | "seo">): string {
+  return config.seo.siteName ?? config.name;
+}
+
+/**
+ * A page's title for its tab. The layout adds " · <site>" to it, except when
+ * the page is named after the site already (a home page called "Markline"),
+ * which would read "Markline · Markline".
+ */
+export function pageTitle(title: string | undefined, config: Pick<MarklineConfig, "name" | "seo">) {
+  if (!title) return undefined;
+  return title === siteName(config) || title === config.seo.title ? { absolute: title } : title;
+}
 
 /** Resolve the effective playground mode (honors the deprecated `enabled` flag). */
 export function playgroundMode(api: ApiConfig): "full" | "inline" | "explorer" | "off" {
@@ -286,8 +351,22 @@ export type AiConfig = {
    */
   suggestions?: boolean;
   maxTokens?: number;
-  /** Per-IP abuse limits for the proxy route. */
-  rateLimit?: { perMinute?: number; perDay?: number };
+  /**
+   * Per-IP limits for the proxy route: requests in any 60 seconds (default 10),
+   * and per UTC day (unset: none). Each server instance counts on its own, so
+   * they limit one caller's rate, not total spending; set spending limits with
+   * the AI provider.
+   */
+  rateLimit?: {
+    perMinute?: number;
+    perDay?: number;
+    /** How many proxies the site runs in front of Markline (default 1): the
+     *  address that many entries from the right of x-forwarded-for is counted. */
+    trustedProxies?: number;
+    /** A header the host sets to the reader's address, such as
+     *  "cf-connecting-ip"; when set, only it is read (lib/ai/client-ip.ts). */
+    ipHeader?: string;
+  };
 };
 
 /** Sanitized AI config safe to send to the browser (never a key). */
@@ -449,6 +528,12 @@ export type MarklineConfig = {
      *  to "full" (edge-to-edge); set "contained" for a centered marketing nav
      *  that aligns with a hero. */
     homeWidth?: "full" | "contained";
+    /** The GitHub badge's star count, for the repo the GitHub link points at.
+     *  "live" (default): the count from the build, then refreshed in the
+     *  browser, at most hourly per reader (each reader's browser asks
+     *  api.github.com). "build": only the count from the build, so readers'
+     *  browsers never contact GitHub. false: no count. */
+    githubStars?: "live" | "build" | false;
   };
   navigation: { tabs: NavTab[] };
   footer?: FooterConfig;
@@ -507,6 +592,7 @@ function mergeConfig(base: MarklineConfig, user: Partial<MarklineConfig>): Markl
       badge: user.topbar?.badge ?? base.topbar.badge,
       width: user.topbar?.width ?? base.topbar.width ?? "full",
       homeWidth: user.topbar?.homeWidth ?? base.topbar.homeWidth ?? "full",
+      githubStars: starsMode(user.topbar?.githubStars ?? base.topbar.githubStars),
     },
     navigation: {
       tabs: user.navigation?.tabs ?? base.navigation.tabs,
@@ -610,6 +696,154 @@ export function loadTemplateCss(): string {
   return _templateCss;
 }
 
+/** A nav link to a folder's index page is the folder: /guides/index is /guides. */
+export function normalizeNavHrefs<T>(node: T): T {
+  if (Array.isArray(node)) return node.map(normalizeNavHrefs) as T;
+  if (typeof node !== "object" || node === null) return node;
+  const entries = Object.entries(node).map(([key, value]) => [
+    key,
+    key === "href" && typeof value === "string" ? hrefAsPath(value).replace(/(^|\/)index$/, "") || "/" : normalizeNavHrefs(value),
+  ]);
+  return Object.fromEntries(entries) as T;
+}
+
+const DROP = Symbol("drop");
+
+/** Lists of links in the config: a titled item whose list loses every link,
+ *  and has no link of its own, goes too. */
+const LINK_LISTS = ["pages", "groups", "items", "links", "columns"];
+
+/** The page links under `node` (a tab's groups, a folder's pages), in order. */
+function hrefsUnder(node: unknown): string[] {
+  if (Array.isArray(node)) return node.flatMap(hrefsUnder);
+  if (typeof node !== "object" || node === null) return [];
+  const o = node as Record<string, unknown>;
+  return [...(typeof o.href === "string" ? [o.href] : []), ...hrefsUnder(o.groups), ...hrefsUnder(o.pages)];
+}
+
+/** A tab's first page on this site, or its first link if it has none. */
+const firstHref = (node: unknown) => {
+  const all = hrefsUnder(node);
+  return all.find((h) => h.startsWith("/") && !h.startsWith("//")) ?? all[0];
+};
+
+/**
+ * Links in the config markline won't render (scripts/safe-href.mjs), each
+ * reported by its key path and left out:
+ * - a link or nav page with one is dropped from its list;
+ * - a nav item that holds `pages` stays, as a folder;
+ * - a tab keeps its sidebar and links to its first page instead;
+ * - a menu, column, group or folder left with no links goes too.
+ * `footer.socials` values are links too.
+ */
+export function dropUnsafeLinks<T>(node: T, at: string, warn: (msg: string) => void = console.warn): T {
+  const out = drop(node, at, warn);
+  return (out === DROP ? undefined : out) as T;
+}
+
+const blocked = (p: string, href: unknown, what: string) =>
+  `[markline] ${p}: ${quoteHref(href)}: markline doesn't link to ${BLOCKED_LINKS}; ${what}.`;
+
+function drop(node: unknown, at: string, warn: (msg: string) => void): unknown {
+  if (Array.isArray(node)) {
+    const kept: unknown[] = [];
+    node.forEach((v, i) => {
+      const r = drop(v, `${at}[${i}]`, warn);
+      if (r !== DROP) kept.push(r);
+    });
+    return kept;
+  }
+  if (typeof node !== "object" || node === null) return node;
+  const obj = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  let emptied = false; // a list of links that had some has none left
+  for (const [k, v] of Object.entries(obj)) {
+    const p = at ? `${at}.${k}` : k;
+    if (k === "socials" && v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = Object.fromEntries(
+        Object.entries(v).filter(([net, url]) => {
+          if (typeof url !== "string" || safeHref(url)) return true;
+          warn(blocked(`${p}.${net}`, url, "leaving it out"));
+          return false;
+        }),
+      );
+      continue;
+    }
+    if (k === "href") continue; // below, once its children are known
+    const r = drop(v, p, warn);
+    if (r === DROP) continue;
+    if (LINK_LISTS.includes(k) && Array.isArray(v) && v.length && Array.isArray(r) && !r.length) emptied = true;
+    out[k] = r;
+  }
+  // A menu, column, group, folder or tab: something titled that holds links.
+  const titled = "title" in obj || "label" in obj || "group" in obj;
+  const href = obj.href;
+  if (typeof href !== "string") return emptied && titled ? DROP : "href" in obj ? { ...out, href } : out;
+  if (safeHref(href)) {
+    // A folder whose pages all went is a plain link now.
+    if (emptied) for (const k of LINK_LISTS) if (Array.isArray(out[k]) && !(out[k] as unknown[]).length) delete out[k];
+    return { ...out, href };
+  }
+  if (Array.isArray(out.pages) && out.pages.length) {
+    warn(blocked(`${at}.href`, href, "keeping the item as a folder"));
+    return out;
+  }
+  const first = Array.isArray(out.groups) ? firstHref(out.groups) : undefined;
+  if (first) {
+    warn(blocked(`${at}.href`, href, `the tab links to its first page, ${first}, instead`));
+    return { ...out, href: first };
+  }
+  warn(blocked(`${at}.href`, href, "leaving it out"));
+  return DROP;
+}
+
+/** Every link in the config, checked: see dropUnsafeLinks. `editUrl` that
+ *  markline won't link to leaves out "Edit this page". */
+export function cleanConfigLinks(config: MarklineConfig, warn: (msg: string) => void = console.warn): MarklineConfig {
+  const c = { ...config };
+  c.topbar = dropUnsafeLinks(c.topbar, "topbar", warn);
+  c.footer = dropUnsafeLinks(c.footer, "footer", warn);
+  c.navigation = dropUnsafeLinks(c.navigation, "navigation", warn);
+  c.versions = dropUnsafeLinks(c.versions, "versions", warn);
+  if (c.i18n) c.i18n = dropUnsafeLinks(c.i18n, "i18n", warn);
+  if (typeof c.editUrl === "string" && !safeHref(c.editUrl)) {
+    warn(blocked("editUrl", c.editUrl, 'leaving out "Edit this page"'));
+    c.editUrl = undefined;
+  }
+  return c;
+}
+
+/** `topbar.githubStars`: "live" unless it's "build" or false. Anything else is
+ *  reported once and read as "live". */
+let starsWarned = false;
+function starsMode(v: unknown): "live" | "build" | false {
+  if (v === undefined || v === "live") return "live";
+  if (v === "build" || v === false) return v;
+  if (!starsWarned) {
+    starsWarned = true;
+    console.warn(`[markline] topbar.githubStars must be "live", "build" or false; using "live" for ${JSON.stringify(v)}.`);
+  }
+  return "live";
+}
+
+/** A limit that isn't a whole number from 1 to MAX_LIMIT is ignored; say so. */
+export function warnRateLimits(limits: unknown, warn: (msg: string) => void = console.warn): void {
+  if (!limits || typeof limits !== "object") return;
+  for (const name of ["perMinute", "perDay"] as const) {
+    const value = (limits as Record<string, unknown>)[name];
+    if (value !== undefined && limitOf(value) === undefined) {
+      warn(`[markline] ai.rateLimit.${name} must be a whole number from 1 to ${MAX_LIMIT}; ignoring ${JSON.stringify(value)}.`);
+    }
+  }
+  const { trustedProxies, ipHeader } = limits as Record<string, unknown>;
+  if (trustedProxies !== undefined && validProxies(trustedProxies) === undefined) {
+    warn(`[markline] ai.rateLimit.trustedProxies must be a whole number from 1 to ${MAX_PROXIES}; using 1.`);
+  }
+  if (ipHeader !== undefined && validIpHeader(ipHeader) === undefined) {
+    warn(`[markline] ai.rateLimit.ipHeader must be the name of a header your host sets to the reader's address; ignoring ${JSON.stringify(ipHeader)}.`);
+  }
+}
+
 export function loadConfig(): MarklineConfig {
   if (_cache) return _cache;
   const file = resolveConfigPath();
@@ -621,7 +855,12 @@ export function loadConfig(): MarklineConfig {
     // No config file (or invalid) — fall back to defaults so the app still boots.
   }
   const base = withTemplate(DEFAULT_CONFIG, user, path.dirname(file));
-  _cache = mergeConfig(base, user);
+  const config = cleanConfigLinks(mergeConfig(base, user));
+  config.navigation = normalizeNavHrefs(config.navigation);
+  config.versions = normalizeNavHrefs(config.versions);
+  if (config.i18n) config.i18n = normalizeNavHrefs(config.i18n);
+  warnRateLimits(config.ai?.rateLimit);
+  _cache = config;
   return _cache;
 }
 

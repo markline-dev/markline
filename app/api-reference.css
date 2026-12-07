@@ -64,6 +64,15 @@
 .ml-apiref .dot.r { background: var(--c-red); box-shadow: 0 0 8px var(--c-red); }
 
 .ml-apiref .verb { font-family: var(--mono); font-size: 9.5px; font-weight: 600; padding: 2px 6px; border-radius: 5px; letter-spacing: .04em; line-height: 1.5; white-space: nowrap; }
+/* An operation that streams its reply: beside its verb, in the method badges' shape. */
+.ml-apiref .stream { flex: none; font-family: var(--mono); font-size: 9.5px; font-weight: 600; padding: 2px 6px; border-radius: 5px; letter-spacing: .04em; line-height: 1.5; white-space: nowrap; color: #4a4fb8; background: rgb(74 79 184 / .12); }
+[data-theme="dark"] .ml-apiref .stream { color: #a3a8ff; background: rgb(163 168 255 / .14); }
+.ml-apiref .api-sub-nav a .stream { margin-left: auto; font-size: 8.5px; padding: 1px 5px; }
+.ml-apiref .api-path .stream { margin-left: 6px; }
+/* A path's {parameters}, set apart from its fixed segments. */
+.ml-apiref .pp { color: var(--c-orange); }
+/* The light theme's orange is too pale for 12px text on paper (3:1); this is 4.5:1 and up. */
+[data-theme="light"] .ml-apiref .pp { color: #b04a08; }
 .ml-apiref .verb.get   { color: var(--c-cyan);   background: color-mix(in srgb, var(--c-cyan) 15%, transparent); }
 .ml-apiref .verb.post  { color: var(--c-green);  background: color-mix(in srgb, var(--c-green) 16%, transparent); }
 .ml-apiref .verb.put   { color: var(--c-tan);    background: color-mix(in srgb, var(--c-tan) 16%, transparent); }
@@ -72,6 +81,30 @@
 [data-theme="light"] .ml-apiref .verb.get   { color: #0b7fa8; }
 [data-theme="light"] .ml-apiref .verb.put   { color: #a5631f; }
 [data-theme="light"] .ml-apiref .verb.patch { color: #5b3fe0; }
+/* A WebSocket channel: its own badge colour, beside the methods'. */
+.ml-apiref .verb.wss { color: #4cc9b0; background: rgb(76 201 176 / .15); }
+[data-theme="light"] .ml-apiref .verb.wss { color: #0d7a66; }
+
+/* A channel's handshake and messages (right rail). */
+.ml-apiref .code-card pre.ws-hs { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ml-apiref .ws-msgs { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.ml-apiref .ws-msgs-head { font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.ml-apiref .ws-msg + .ws-msg { border-top: 1px solid var(--line); }
+.ml-apiref .ws-msg > summary { display: flex; align-items: center; gap: 9px; padding: 9px 14px; cursor: pointer; list-style: none; min-width: 0; }
+.ml-apiref .ws-msg > summary::-webkit-details-marker { display: none; }
+.ml-apiref .ws-msg > summary:hover { background: var(--panel-hi); }
+.ml-apiref .ws-dir { flex: none; width: 16px; text-align: center; font-weight: 700; }
+.ml-apiref .ws-dir.send { color: var(--c-green); }
+.ml-apiref .ws-dir.receive { color: var(--c-cyan); }
+[data-theme="light"] .ml-apiref .ws-dir.receive { color: #0b7fa8; }
+/* A long name gives way (ellipsis) so the pill stays in the card on a phone. */
+.ml-apiref .ws-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink); white-space: nowrap; }
+.ml-apiref .ws-pill { flex: none; font-family: var(--mono); font-size: 9.5px; color: var(--ink-3); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+.ml-apiref .ws-msg > summary .dep-pill { flex: none; margin-left: 0; }
+/* A quiet one-line hint, not an inline-code pill (the global :not(pre) > code rule paints one, dark even on light). */
+.ml-apiref .ws-preview { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink-3); background: none; border: 0; padding: 0; border-radius: 0; }
+.ml-apiref .ws-msg > .code-card { margin: 0 10px 10px; }
+.ml-apiref .msg-lead { margin-top: 4px; }
 
 /* The top nav is now the shared global <SiteNav/> (app/markline-tokens.css);
    the .ml-apiref-scoped .nav / .brand / .btn / .theme-btn / .ghbadge rules were
@@ -103,27 +136,29 @@
 .ml-apiref .api-ver .vlabel { overflow: hidden; text-overflow: ellipsis; }
 .ml-apiref .api-ver .vchev { margin-left: auto; color: var(--ink-4); flex: none; transition: transform .15s; }
 .ml-apiref .api-ver.on .vchev { transform: rotate(180deg); }
-.ml-apiref .api-ver .dot.g { flex: none; box-shadow: none; }
 .ml-apiref .api-ver-menu { position: absolute; top: calc(100% + 6px); left: 0; right: 0; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 24px 60px -20px rgba(0,0,0,.5); padding: 6px; z-index: 20; }
-.ml-apiref .api-vlbl { font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-4); padding: 7px 9px 8px; }
 .ml-apiref .api-vi { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; padding: 8px 9px; border-radius: 8px; cursor: pointer; }
 .ml-apiref .api-vi:hover { background: var(--panel-hi); }
 .ml-apiref .api-vi .vmain { flex: 1; min-width: 0; }
 .ml-apiref .api-vi .vd { display: block; font-family: var(--mono); font-size: 12.5px; color: var(--ink); }
-.ml-apiref .api-vi .vt { display: block; font-size: 11px; color: var(--ink-4); margin-top: 2px; }
-.ml-apiref .api-vi .badge { font-family: var(--mono); font-size: 8.5px; font-weight: 600; color: var(--c-green); border: 1px solid color-mix(in srgb, var(--c-green) 40%, transparent); border-radius: 4px; padding: 1px 5px; letter-spacing: .04em; }
 .ml-apiref .api-vi .ck { color: var(--accent-ink); flex: none; }
 
-.ml-apiref .api-grp { margin-bottom: 6px; }
-.ml-apiref .api-grp > .gt { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink); padding: 8px 8px; border-radius: 7px; cursor: pointer; }
+.ml-apiref .api-grp { margin-bottom: 2px; }
+/* Sidebar sections (x-tagGroups / api.sections): a small caption over each group of resources. */
+.ml-apiref .api-section + .api-section { margin-top: 18px; }
+.ml-apiref .api-section-cap { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); padding: 0 8px 6px; }
+.ml-apiref .api-grp > .gt { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink); padding: 5px 8px; border-radius: 7px; cursor: pointer; }
 .ml-apiref .api-grp > .gt .chev { margin-left: auto; color: var(--ink-4); transition: transform .15s; }
 .ml-apiref .api-grp.dim > .gt { color: var(--ink-3); font-weight: 500; }
 .ml-apiref .api-grp.dim > .gt:hover { color: var(--ink); }
 .ml-apiref .api-sub-nav { display: flex; flex-direction: column; padding: 2px 0 8px; }
-.ml-apiref .api-sub-nav a { display: flex; align-items: center; gap: 9px; padding: 6px 8px 6px 16px; border-radius: 7px; font-size: 13px; color: var(--ink-3); position: relative; cursor: pointer; }
+.ml-apiref .api-sub-nav a { display: flex; align-items: center; gap: 9px; padding: 4px 8px 4px 16px; border-radius: 7px; font-size: 13px; color: var(--ink-3); position: relative; cursor: pointer; }
 .ml-apiref .api-sub-nav a:hover { color: var(--ink); background: var(--panel-hi); }
 .ml-apiref .api-sub-nav a.on { color: var(--ink); background: var(--accent-dim); }
-.ml-apiref .api-sub-nav a.on::before { content: ""; position: absolute; left: 6px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--accent); }
+/* The active resource's heading is the jump to its intro, highlighted there like an operation. */
+.ml-apiref .api-grp > a.gt.on { background: var(--accent-dim); }
+.ml-apiref .api-grp > a.gt:not(.on):hover { background: var(--panel-hi); }
+.ml-apiref .api-sub-nav a.on::before { content: ""; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--accent); }
 .ml-apiref .api-sub-nav a .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* nested tag groups (accordion derived from slash-separated tags) */
@@ -143,13 +178,19 @@
 
 /* resource header breadcrumb (parent group names) */
 .ml-apiref .api-crumbs { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); margin-bottom: 6px; }
+/* Above each operation's title: section › groups › resource. */
+.ml-apiref .ep-crumbs { color: var(--ink-3); margin-bottom: 8px; }
 
 /* ---------- content ---------- */
 .ml-apiref .api-doc { padding: 0 52px 72px; border-left: 1px solid var(--line); }
 .ml-apiref .api-sec { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 52px; padding: 46px 0; border-top: 1px solid var(--line); scroll-margin-top: calc(var(--nav-h) + 20px); }
 .ml-apiref .api-sec:first-child { border-top: 0; }
 .ml-apiref .api-l { min-width: 0; }
-.ml-apiref .api-r { min-width: 0; position: sticky; top: 80px; align-self: start; }
+/* Sticks below the header, whatever its height (banner, stacked tabs), and scrolls
+   itself when it's taller than the room left. */
+.ml-apiref .api-r { min-width: 0; position: sticky; top: calc(var(--nav-h) + 20px); align-self: start; max-height: calc(100vh - var(--nav-h) - 40px); overflow-y: auto; scrollbar-width: thin; }
+/* A resource's endpoint list keeps its full height, as before. */
+.ml-apiref .api-r:has(> .ep-card) { max-height: none; overflow: visible; }
 
 /* AI affordance row */
 .ml-apiref .ai-actions { display: flex; gap: 18px; justify-content: flex-end; margin-bottom: 14px; flex-wrap: wrap; }
@@ -186,6 +227,7 @@
 .ml-apiref .ep-row:hover { background: var(--panel-hi); }
 .ml-apiref .ep-row .ep-title { font-size: 13.5px; font-weight: 500; color: var(--ink); }
 .ml-apiref .ep-row .ep-path { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+.ml-apiref .ep-row .ep-pathtext { min-width: 0; overflow-wrap: anywhere; }
 .ml-apiref .ep-row .chev { margin-left: auto; color: var(--ink-4); flex: none; }
 .ml-apiref .ep-row:hover .chev { color: var(--accent-ink); }
 .ml-apiref [data-panel] { display: none; }
@@ -277,6 +319,8 @@
 
 /* method+path */
 .ml-apiref .api-path { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12.5px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; margin: 16px 0 6px; overflow-x: auto; }
+/* The URL wraps inside the box, however much room the badges beside it take. */
+.ml-apiref .api-path .api-url { min-width: 0; overflow-wrap: anywhere; }
 .ml-apiref .api-path .u { color: var(--ink-4); }
 .ml-apiref .api-path .seg { color: var(--accent-ink); }
 
@@ -291,6 +335,23 @@
 .ml-apiref .attr .ad { font-size: 13px; color: var(--ink-2); margin-top: 6px; line-height: 1.55; max-width: 52ch; }
 .ml-apiref .attr .enum { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .ml-apiref .attr .enum code { font-family: var(--mono); font-size: 11px; background: var(--panel-hi); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; color: var(--ink-3); }
+.ml-apiref .attr .nul { font-family: var(--mono); font-size: 10px; color: var(--ink-4); }
+.ml-apiref .ak.dep, .ml-apiref .api-sub-nav .nm.dep { text-decoration: line-through; text-decoration-color: var(--ink-4); }
+.ml-apiref .api-path.dep .seg { text-decoration: line-through; text-decoration-color: var(--ink-4); }
+.ml-apiref .dep-pill { display: inline-block; vertical-align: middle; margin-left: 10px; font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--c-orange); border: 1px solid color-mix(in srgb, var(--c-orange) 40%, transparent); background: color-mix(in srgb, var(--c-orange) 10%, transparent); border-radius: 5px; padding: 1px 6px; line-height: 1.5; }
+.ml-apiref .attr .ah .dep-pill { margin-left: 0; }
+/* nested child attributes / union variants */
+.ml-apiref .attr-kids { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.ml-apiref .attr-kids > summary { display: flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer; font-size: 12.5px; color: var(--ink-3); list-style: none; }
+.ml-apiref .attr-kids > summary::-webkit-details-marker { display: none; }
+.ml-apiref .attr-kids > summary:hover { color: var(--accent-ink); }
+.ml-apiref .attr-kids .open-lbl, .ml-apiref .attr-kids[open] > summary .closed-lbl { display: none; }
+.ml-apiref .attr-kids[open] > summary .open-lbl { display: inline; }
+.ml-apiref .attr-kids .amb-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); background: var(--panel-hi); border: 1px solid var(--line); border-radius: 9px; }
+.ml-apiref .attr-kids-body { padding: 0 12px; border-top: 1px solid var(--line); }
+.ml-apiref .attr-kids-body > .attr:first-child, .ml-apiref .attr-variant > .attr:nth-child(2) { border-top: 0; }
+.ml-apiref .attr-variant + .attr-variant, .ml-apiref .attr-kids-body > .attr + .attr-variant { border-top: 1px solid var(--line); }
+.ml-apiref .av-h { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-4); padding: 12px 0 2px; }
 
 /* MDX callouts (Note / Tip / Info / Warning / Danger / Check) in section &
    operation overlays — ported from docs.css since the API route doesn't load it. */
@@ -334,6 +395,10 @@
 .ml-apiref .cc-copy:hover { color: #fff; background: rgba(255,255,255,0.06); }
 .ml-apiref .cc-copy.copied { color: var(--c-green); }
 .ml-apiref .cc-copy .ico { width: 13px; height: 13px; }
+/* A long example cut to its first lines (CodePre): the line saying so, under it. */
+.ml-apiref .code-card .cc-cut { padding: 7px 15px 10px; font-family: var(--mono); font-size: 11px; color: #8a8a97; border-top: 1px solid var(--code-line); }
+.ml-apiref .code-card .cc-showall { margin-left: 4px; padding: 0; border: 0; background: none; font: inherit; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.ml-apiref .code-card .cc-showall:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
 .ml-apiref .code-card pre { padding: 14px 15px; overflow: auto; max-height: 420px; font-family: var(--mono); font-size: 12px; line-height: 1.75; color: var(--code-ink); white-space: pre; }
 .ml-apiref .code-card pre::-webkit-scrollbar { width: 11px; height: 11px; }
 .ml-apiref .code-card pre::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 7px; border: 3px solid transparent; background-clip: padding-box; }
@@ -358,26 +423,27 @@
 .ml-apiref .cc-head .cc-play + .cc-copy { margin-left: 8px; }
 .ml-apiref .cc-langs + .cc-play { margin-left: auto; }
 
-/* In light mode the inline RESPONSE card softens to a contrasting surface. */
-/* light response panels — soft-blue surface + light syntax (dark request vs. light response) */
-[data-theme="light"] .ml-apiref .code-card.resp { background: #eef2fb; border-color: var(--line-2); box-shadow: var(--shadow); }
-html[data-accent="purple"][data-theme="light"] .ml-apiref .code-card.resp { background: #f1edfc; }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-head { background: transparent; border-bottom-color: var(--line); }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-title { color: var(--ink-3); }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-status { color: var(--ink-3); }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-code { color: var(--ink-3); }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-code:hover { color: var(--ink); }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-code.active { color: var(--ink); background: rgba(20,18,32,0.08); }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-copy { color: var(--ink-3); }
-[data-theme="light"] .ml-apiref .code-card.resp .cc-copy:hover { color: var(--ink); background: rgba(20,18,32,0.06); }
-[data-theme="light"] .ml-apiref .code-card.resp pre { color: var(--ink); }
-[data-theme="light"] .ml-apiref .code-card.resp pre::-webkit-scrollbar-thumb { background: rgba(20,18,32,0.2); border: 3px solid transparent; background-clip: padding-box; }
-[data-theme="light"] .ml-apiref .code-card.resp pre::-webkit-scrollbar-thumb:hover { background: rgba(20,18,32,0.32); border: 3px solid transparent; background-clip: padding-box; }
-[data-theme="light"] .ml-apiref .code-card.resp .key { color: #0a4fa6; }
-[data-theme="light"] .ml-apiref .code-card.resp .s   { color: #18794e; }
-[data-theme="light"] .ml-apiref .code-card.resp .n   { color: #bd4b00; }
-[data-theme="light"] .ml-apiref .code-card.resp .k   { color: #5b3fe0; }
-[data-theme="light"] .ml-apiref .code-card.resp .pun { color: var(--ink-4); }
+/* Expand and Copy, together at the right of a card's head. */
+.ml-apiref .cc-tools { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none; }
+.ml-apiref .cc-tools .cc-copy { margin-left: 0; }
+.ml-apiref .cc-codes ~ .cc-tools, .ml-apiref .cc-status ~ .cc-tools, .ml-apiref .cc-select ~ .cc-tools, .ml-apiref .cc-play ~ .cc-tools { margin-left: 6px; }
+.ml-apiref .cc-tools .ico { width: 14px; height: 14px; }
+
+/* Response status, when there are too many for tabs. */
+.ml-apiref .cc-select { margin-left: auto; max-width: 62%; font-family: var(--mono); font-size: 11px; color: #c9c9d2; background: rgba(255,255,255,0.06); border: 1px solid var(--code-line); border-radius: 6px; padding: 3px 6px; text-overflow: ellipsis; cursor: pointer; }
+.ml-apiref .cc-select:hover { color: #fff; }
+.ml-apiref .cc-select option { color: initial; background: initial; }
+
+/* A card's code, expanded. */
+.ml-apiref .code-dlg { padding: 0; border: 0; background: transparent; width: min(1100px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 64px); overflow: visible; }
+.ml-apiref .code-dlg::backdrop { background: rgb(0 0 0 / .45); backdrop-filter: blur(2px); }
+.ml-apiref .code-dlg-card { display: flex; flex-direction: column; max-height: calc(100vh - 64px); box-shadow: 0 40px 120px -30px rgb(0 0 0 / .6); }
+.ml-apiref .code-dlg-body { flex: 1; min-height: 0; display: flex; overflow: auto; }
+.ml-apiref .code-dlg-card .code-dlg-body pre { max-height: none; overflow: visible; font-size: 13px; }
+.ml-apiref .code-dlg-card .code-dlg-body pre:last-child { flex: 1; }
+.ml-apiref .code-dlg-card .code-dlg-ln { flex: none; padding-right: 0; text-align: right; color: var(--code-ln, #5b5b66); user-select: none; position: sticky; left: 0; background: var(--code-bg); }
+.ml-apiref .code-dlg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; }
+
 .ml-apiref [data-panel] { display: none; }
 .ml-apiref [data-panel].active { display: block; }
 
@@ -416,7 +482,7 @@ html[data-accent="purple"][data-theme="light"] .ml-apiref .code-card.resp { back
   .ml-apiref .api { grid-template-columns: 240px minmax(0,1fr); }
   .ml-apiref .api-doc { padding: 0 32px; }
   .ml-apiref .api-sec { grid-template-columns: 1fr; gap: 26px; }
-  .ml-apiref .api-r { position: static; }
+  .ml-apiref .api-r { position: static; max-height: none; overflow: visible; }
 }
 @media (max-width: 880px) {
   .ml-apiref .api { grid-template-columns: 1fr; }

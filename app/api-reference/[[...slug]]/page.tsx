@@ -1,20 +1,24 @@
-import { notFound } from "next/navigation";
+import { NOT_FOUND_SEGMENT, uncachedNotFound } from "@/lib/uncached-not-found";
 import type { Metadata } from "next";
 import fs from "node:fs";
 import path from "node:path";
 import { MDXRemote } from "next-mdx-remote/rsc";
 import remarkGfm from "remark-gfm";
+import { remarkCodeGroupTitles } from "@/lib/code-group";
+import { remarkSafeLinks } from "@/lib/body-links";
+import { remarkTocIds } from "@/lib/toc";
 import rehypePrettyCode from "rehype-pretty-code";
-import { loadOpenApi, hasOpenApiSpec, apiSpecPath } from "@/lib/openapi";
+import { loadOpenApi, loadOpenApiRoot, hasApiReference } from "@/lib/openapi";
 import { ApiOperationPage } from "@/components/docs/api/operation-page";
 import { MarklineApiRef } from "@/components/docs/api/reference/markline-apiref";
 import { buildApiRefView, tagSlug, parseOpenApiTag } from "@/lib/apiref-view";
 import { mdToText } from "@/lib/md-desc";
 import { mdxComponents } from "@/components/docs/mdx";
 import { getHighlighter, shellEnhancer } from "@/lib/shiki";
-import { contentRoot } from "@/lib/paths";
+import { contentRoot, pageSlug } from "@/lib/paths";
 import { SiteFooter } from "@/components/site-footer";
 import { aiConfig, loadConfig, nonDefaultVersionIds, feedbackConfig } from "@/lib/config";
+import { siteOpenGraph, siteTwitter } from "@/lib/site-meta";
 
 const shellTransformer = shellEnhancer();
 const prettyCodeOptions = {
@@ -26,13 +30,10 @@ const prettyCodeOptions = {
   transformers: [shellTransformer],
 } as const;
 
-function loadRaw(variantId?: string) {
-  const file = apiSpecPath(variantId);
-  if (!fs.existsSync(file)) return {};
-  return JSON.parse(fs.readFileSync(file, "utf8"));
-}
-
 /** The `api/` directory for the default version or a named version variant. */
+/** An overlay's MDX and its file, from the content root. */
+type MdxSource = { source: string; file: string };
+
 function apiDir(variantId?: string): string {
   return variantId ? path.join(contentRoot(), variantId, "api") : path.join(contentRoot(), "api");
 }
@@ -56,10 +57,10 @@ function parseVariant(slug?: string[]): { variantId?: string; rest: string[] } {
  * auto-generated parameter/body sections — a dedicated slot for callouts,
  * use-cases, and extended prose.
  */
-function loadOperationMdx(operationId: string, variantId?: string): string | null {
+function loadOperationMdx(operationId: string, variantId?: string): MdxSource | null {
   const file = path.join(apiDir(variantId), "operations", `${operationId}.mdx`);
   try {
-    return fs.readFileSync(file, "utf8");
+    return { source: fs.readFileSync(file, "utf8"), file: path.relative(contentRoot(), file) };
   } catch {
     return null;
   }
@@ -76,17 +77,17 @@ function sectionSlug(name: string): string {
  * resource intro on the API reference — richer than the OpenAPI tag
  * `description` (callouts, tables, links, components).
  */
-function loadSectionMdx(tagName: string, variantId?: string): string | null {
+function loadSectionMdx(tagName: string, variantId?: string): MdxSource | null {
   const file = path.join(apiDir(variantId), "sections", `${sectionSlug(tagName)}.mdx`);
   try {
-    return fs.readFileSync(file, "utf8");
+    return { source: fs.readFileSync(file, "utf8"), file: path.relative(contentRoot(), file) };
   } catch {
     return null;
   }
 }
 
-/** Render an MDX source string with the shared options. */
-function renderMdx(source: string) {
+/** Render an overlay's MDX with the shared options; its links are reported by its file. */
+function renderMdx({ source, file }: MdxSource) {
   return (
     <MDXRemote
       source={source}
@@ -94,7 +95,7 @@ function renderMdx(source: string) {
       options={{
         mdxOptions: {
           format: "mdx",
-          remarkPlugins: [remarkGfm],
+          remarkPlugins: [remarkGfm, [remarkSafeLinks, { file }], remarkCodeGroupTitles, remarkTocIds],
           rehypePlugins: [[rehypePrettyCode, prettyCodeOptions]],
         },
       }}
@@ -102,18 +103,17 @@ function renderMdx(source: string) {
   );
 }
 
-// Only the params from generateStaticParams exist (keeps `output: export` happy).
-export const dynamicParams = false;
 
 export function generateStaticParams(): { slug?: string[] }[] {
   // Always include the base path so `output: export` has at least one path to
   // generate; on a docs-only site (no spec) the page renders notFound().
   const params: { slug?: string[] }[] = [{ slug: undefined }];
+  if (process.env.MARKLINE_EXPORT !== "1") params.push({ slug: [NOT_FOUND_SEGMENT] });
 
   // Resource pages (one per tag) + per-operation pages (back-compat deep links),
   // for a given version variant, under an optional path prefix.
   const pushVariant = (variantId: string | undefined, prefix: string[]) => {
-    if (!hasOpenApiSpec(variantId)) return;
+    if (!hasApiReference(variantId)) return;
     const doc = loadOpenApi(variantId);
     for (const tag of doc.tags) params.push({ slug: [...prefix, tagSlug(tag.name)] });
     for (const id of Object.keys(doc.operationsById)) params.push({ slug: [...prefix, id] });
@@ -128,36 +128,40 @@ export function generateStaticParams(): { slug?: string[] }[] {
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug?: string[] }> }): Promise<Metadata> {
-  const { slug } = await params;
+  // An encoded name that isn't a page (pageSlug: null) is the not-found path.
+  const decoded = pageSlug((await params).slug);
+  const slug = decoded === null ? [NOT_FOUND_SEGMENT] : decoded;
   const { variantId, rest } = parseVariant(slug);
   const doc = loadOpenApi(variantId);
   const path = "/api-reference" + (slug?.length ? `/${slug.join("/")}` : "");
-  // Next replaces openGraph/twitter per-page, so re-declare the default image.
-  const images = loadConfig().seo.ogImage ? [loadConfig().seo.ogImage!] : undefined;
   const meta = (title: string, description?: string): Metadata => ({
     title,
     description,
     alternates: { canonical: path },
-    openGraph: { title, description, url: path, type: "article", images },
-    twitter: { title, description, images },
+    openGraph: { ...siteOpenGraph(loadConfig()), title, description, url: path, type: "article" },
+    twitter: { ...siteTwitter(loadConfig()), title, description },
   });
   const first = rest[0];
   if (!first) return meta("API reference");
   const tag = doc.tags.find((t) => tagSlug(t.name) === first);
   // Descriptions may be markdown; meta/OG tags need plain text, so syntax like
   // `code` or [links](url) doesn't surface verbatim in a snippet.
-  if (tag) return meta(`${tag.displayName ?? tag.name} · API reference`, mdToText(tag.description));
+  if (tag) return meta(`${parseOpenApiTag(tag.name, doc.tagLabels).displayName} · API reference`, mdToText(tag.description));
   const op = doc.operationsById[first];
   if (!op) return {};
   return meta(`${op.summary ?? op.operationId} · API`, mdToText(op.description));
 }
 
 export default async function ApiReferencePage({ params }: { params: Promise<{ slug?: string[] }> }) {
-  const { slug } = await params;
+  // An encoded name that isn't a page (pageSlug: null) is the not-found path.
+  const decoded = pageSlug((await params).slug);
+  const slug = decoded === null ? [NOT_FOUND_SEGMENT] : decoded;
+  if (slug?.[0] === NOT_FOUND_SEGMENT) return uncachedNotFound();
   const { variantId, rest } = parseVariant(slug);
-  if (!hasOpenApiSpec(variantId)) return notFound();
+  if (!hasApiReference(variantId)) return uncachedNotFound();
+  if (rest.length > 1) return uncachedNotFound(); // a resource or operation is one segment
   const doc = loadOpenApi(variantId);
-  const root = loadRaw(variantId);
+  const root = loadOpenApiRoot(variantId);
   const base = variantId ? `/api-reference/${variantId}` : "/api-reference";
 
   // Resolve the (variant-stripped) slug. Empty → the first resource (the design
@@ -186,7 +190,7 @@ export default async function ApiReferencePage({ params }: { params: Promise<{ s
   }
 
   const op = first ? doc.operationsById[first] : undefined;
-  if (!op) return notFound();
+  if (!op) return uncachedNotFound();
 
   const parsedTag = parseOpenApiTag(op.tag, doc.tagLabels);
   const crumbs = [
@@ -209,7 +213,7 @@ export default async function ApiReferencePage({ params }: { params: Promise<{ s
       crumbs={crumbs}
       extendedContent={extendedContent}
       base={base}
-      nav={opView.nav}
+      navSections={opView.navSections}
     />
   );
 }

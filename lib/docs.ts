@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
-import { contentRoot } from "./paths";
+import { contentRoot, isSafeSlug } from "./paths";
 import { loadConfig, contentPrefixIds } from "./config";
+import { formatDate } from "./changelog-core";
 
 import type { TocItem } from "./toc";
 
@@ -14,6 +15,8 @@ export type DocFrontmatter = {
   /** SEO meta description; falls back to `lede`, then `seo.description`. */
   description?: string;
   toc?: TocItem[];
+  /** `toc: steps`: "On this page" lists every <Step> title as well. */
+  tocSteps?: boolean;
   last_updated?: string;
   crumbs?: { label: string; href?: string }[];
   /** Pages listed under "Related articles" at the end, by path. */
@@ -60,6 +63,17 @@ function docsRoot(variantId?: string): string {
     : path.join(contentRoot(), "docs");
 }
 
+/**
+ * `last_updated` as shown. An unquoted `2026-11-08` reaches us as a Date (YAML
+ * reads it as one), so it's written out as that day, in UTC so no timezone can
+ * move it. Anything else is shown as the author wrote it.
+ */
+export function lastUpdated(value: unknown): string | undefined {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : formatDate(value.toISOString().slice(0, 10));
+  if (value === undefined || value === null || value === "") return undefined;
+  return String(value);
+}
+
 function readMdx(filePath: string): { fm: DocFrontmatter; body: string } {
   const raw = fs.readFileSync(filePath, "utf8");
   const { data, content } = matter(raw);
@@ -69,7 +83,8 @@ function readMdx(filePath: string): { fm: DocFrontmatter; body: string } {
     description: data.description ? String(data.description) : undefined,
     // A list replaces the automatic "On this page"; `toc: false` hides it.
     toc: Array.isArray(data.toc) ? (data.toc as TocItem[]) : data.toc === false ? [] : undefined,
-    last_updated: data.last_updated ? String(data.last_updated) : undefined,
+    tocSteps: data.toc === "steps" ? true : undefined,
+    last_updated: lastUpdated(data.last_updated),
     crumbs: Array.isArray(data.crumbs) ? data.crumbs : undefined,
     related: Array.isArray(data.related) ? data.related.filter((r: unknown) => typeof r === "string") : undefined,
     layout: data.layout === "landing" || data.layout === "hub" ? data.layout : undefined,
@@ -92,12 +107,17 @@ function readMdx(filePath: string): { fm: DocFrontmatter; body: string } {
   return { fm, body: content };
 }
 
-function walk(dir: string): string[] {
+/** The .mdx files under `dir`. A link is followed like what it points at, so
+ *  shared docs can be linked in; `parents` catches a link back up the tree. */
+function walk(dir: string, parents: string[] = []): string[] {
+  const real = fs.realpathSync(dir);
+  if (parents.includes(real)) return [];
   const out: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(p));
-    else if (entry.isFile() && entry.name.endsWith(".mdx")) out.push(p);
+  for (const name of fs.readdirSync(dir)) {
+    const p = path.join(dir, name);
+    const stat = fs.statSync(p, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) out.push(...walk(p, [...parents, real]));
+    else if (stat?.isFile() && name.endsWith(".mdx")) out.push(p);
   }
   return out;
 }
@@ -106,7 +126,9 @@ function walk(dir: string): string[] {
 function slugFromFile(root: string, filePath: string): string[] {
   const rel = path.relative(root, filePath).replace(/\.mdx$/, "");
   if (rel === "index") return [];
-  const parts = rel.split(path.sep);
+  // NFC, as links and requests are: a name saved decomposed ("naïve" as
+  // i + diaeresis) is then prerendered under the URL its links use.
+  const parts = rel.split(path.sep).map((p) => p.normalize("NFC"));
   return parts[parts.length - 1] === "index" ? parts.slice(0, -1) : parts;
 }
 
@@ -133,8 +155,28 @@ export function listDocs(): Doc[] {
   return [listVariantDocs(undefined), ...prefixes.map((p) => listVariantDocs(p))].flat();
 }
 
+/**
+ * `file` as it's spelled on disk. A name with an accent can be stored composed
+ * ("café") or decomposed ("cafe" + accent), and a URL can carry either, so a
+ * name that isn't found as written is looked up by its NFC form.
+ */
+function onDisk(file: string): string | undefined {
+  if (fs.existsSync(file)) return file;
+  const parts = path.relative(contentRoot(), file).split(path.sep);
+  let dir = contentRoot();
+  for (const part of parts) {
+    if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+    const want = part.normalize("NFC");
+    const match = fs.readdirSync(dir).find((n) => n.normalize("NFC") === want);
+    if (!match) return undefined;
+    dir = path.join(dir, match);
+  }
+  return fs.existsSync(dir) ? dir : undefined;
+}
+
 export function getDoc(slug: string[] | undefined): Doc | undefined {
   const s = slug ?? [];
+  if (!isSafeSlug(s)) return undefined;
   const prefixes = contentPrefixIds(loadConfig());
   const variantId = s.length > 0 && prefixes.includes(s[0]) ? s[0] : undefined;
   const rest = variantId ? s.slice(1) : s;
@@ -147,7 +189,7 @@ export function getDoc(slug: string[] | undefined): Doc | undefined {
     candidates.push(path.join(root, `${rest.join(path.sep)}.mdx`));
     candidates.push(path.join(root, rest.join(path.sep), "index.mdx"));
   }
-  const found = candidates.find((c) => fs.existsSync(c));
+  const found = candidates.map(onDisk).find((c): c is string => !!c);
   if (!found) return undefined;
   const { fm, body } = readMdx(found);
   return {

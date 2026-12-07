@@ -1,22 +1,30 @@
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
+import { pageSlug } from "@/lib/paths";
+import { hrefAsPath } from "@/scripts/url-path.mjs";
+import { NOT_FOUND_SEGMENT, uncachedNotFound } from "@/lib/uncached-not-found";
 import type { Metadata } from "next";
 import { MDXRemote } from "next-mdx-remote/rsc";
 import remarkGfm from "remark-gfm";
 import rehypePrettyCode from "rehype-pretty-code";
 import { getDoc, listDocs } from "@/lib/docs";
+import { loadOpenApi } from "@/lib/openapi";
+import { apiOperationLabel } from "@/lib/apiref-payload";
 import { DocsPage } from "@/components/docs/page";
 import { DocsShell } from "@/components/docs/nav";
 import { mdxComponents } from "@/components/docs/mdx";
 import { prettyCodeOptions } from "@/components/docs/mdx-options";
-import { loadConfig, aiConfig, feedbackConfig } from "@/lib/config";
+import { loadConfig, aiConfig, feedbackConfig, pageTitle } from "@/lib/config";
+import { siteOpenGraph, siteTwitter } from "@/lib/site-meta";
 import { getDocsTabs, pickActiveTab, getNav, flattenLinks, findNavTrail, collectionLinks, type DocsTab } from "@/components/docs/sections";
 import { HubHero } from "@/components/docs/hub-hero";
 import { LandingPage } from "@/components/landing/landing";
 import { remarkLandingProse } from "@/lib/landing-prose";
-import { extractToc } from "@/lib/toc";
+import { remarkCodeGroupTitles } from "@/lib/code-group";
+import { remarkSafeLinks } from "@/lib/body-links";
+import { elementsIn, extractToc, missingTocIds, remarkTocIds, withOffView } from "@/lib/toc";
 import { SiteFooter } from "@/components/site-footer";
 import type { Crumb, PageNavLink } from "@/components/docs/page";
-import { ChangelogEntryView, ChangelogView } from "@/components/docs/changelog";
+import { ChangelogEntryView, ChangelogView, changelogToc } from "@/components/docs/changelog";
 import { getChangelogEntry, listChangelog } from "@/lib/changelog";
 import {
   CHANGELOG_PATH, PER_PAGE, dateFromSlug, entryPath, formatDate, pageCount, pageFromSlug, pagePath,
@@ -25,9 +33,14 @@ import {
 
 export function generateStaticParams(): { slug?: string[] }[] {
   const docs = listDocs().map((d) => ({ slug: d.slug.length ? d.slug : undefined }));
+  // With no root page "/" still renders, to redirect to the first nav entry. Not
+  // in a static export, where a public/index.html may be serving it.
+  if (process.env.MARKLINE_EXPORT !== "1" && !docs.some((d) => !d.slug)) docs.push({ slug: undefined });
+  if (process.env.MARKLINE_EXPORT !== "1") docs.push({ slug: [NOT_FOUND_SEGMENT] });
   const entries = listChangelog();
   if (!entries.length) return docs;
-  const pages = Array.from({ length: pageCount(entries.length) }, (_, i) => pagePath(i + 1));
+  // /changelog/page/1 is the same listing as /changelog, and may be bookmarked.
+  const pages = [...Array.from({ length: pageCount(entries.length) }, (_, i) => pagePath(i + 1)), `${CHANGELOG_PATH}/page/1`];
   const changelog = [...pages, ...entries.map((e) => entryPath(e.date))]
     .map((p) => ({ slug: p.split("/").filter(Boolean) }))
     // docs/changelog.mdx, if there is one, is shown as the changelog's intro
@@ -44,7 +57,12 @@ function changelogMetadata(slug: string[]): Metadata | undefined {
   const entry = date ? getChangelogEntry(date) : undefined;
   if (entry) {
     const title = entry.title ? `${entry.title} (${formatDate(entry.date)})` : `Changelog: ${formatDate(entry.date)}`;
-    return { title, alternates: { canonical: entryPath(entry.date), ...rss }, openGraph: { title, url: entryPath(entry.date) } };
+    return {
+      title,
+      alternates: { canonical: entryPath(entry.date), ...rss },
+      openGraph: { ...siteOpenGraph(config), title, url: entryPath(entry.date), type: "article" },
+      twitter: { ...siteTwitter(config), title },
+    };
   }
   const page = pageFromSlug(slug);
   if (!page) return undefined;
@@ -55,7 +73,8 @@ function changelogMetadata(slug: string[]): Metadata | undefined {
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug?: string[] }> }): Promise<Metadata> {
-  const { slug } = await params;
+  const slug = pageSlug((await params).slug);
+  if (slug === null || slug?.[0] === NOT_FOUND_SEGMENT) return {};
   const cl = changelogMetadata(slug ?? []);
   if (cl) return cl;
   const doc = getDoc(slug);
@@ -69,21 +88,22 @@ export async function generateMetadata({ params }: { params: Promise<{ slug?: st
     config.seo.description;
   const pathname = doc.slug.length ? `/${doc.slug.join("/")}` : "/";
   const title = typeof doc.fm.title === "string" ? doc.fm.title : undefined;
-  // Next replaces (not deep-merges) openGraph/twitter when set per-page, so the
-  // default image must be re-declared here or it'd be dropped.
-  const images = config.seo.ogImage ? [config.seo.ogImage] : undefined;
   return {
-    title,
+    title: pageTitle(title, config),
     description,
     alternates: { canonical: pathname },
-    openGraph: { title, description, url: pathname, type: "article", images },
-    twitter: { title, description, images },
+    openGraph: { ...siteOpenGraph(config), title, description, url: pathname, type: "article" },
+    twitter: { ...siteTwitter(config), title, description },
   };
 }
 
+/** Pages already warned about <MigrationCallout>, once each per process. */
+const warnedMigration = new Set<string>();
+
 export default async function DocsCatchAll({ params }: { params: Promise<{ slug?: string[] }> }) {
-  const { slug } = await params;
-  const changelog = slug?.[0] === CHANGELOG_PATH.slice(1) ? renderChangelog(slug) : undefined;
+  const slug = pageSlug((await params).slug);
+  if (slug === null || slug?.[0] === NOT_FOUND_SEGMENT) return uncachedNotFound();
+  const changelog = slug?.[0] === CHANGELOG_PATH.slice(1) ? await renderChangelog(slug) : undefined;
   if (changelog) return changelog;
   const doc = getDoc(slug);
   if (!doc) {
@@ -95,13 +115,13 @@ export default async function DocsCatchAll({ params }: { params: Promise<{ slug?
       const first = firstDocHref();
       if (first && first !== "/") redirect(first);
     }
-    return notFound();
+    return uncachedNotFound();
   }
   const config = loadConfig();
   // A translated or older-version page follows its own sidebar.
   const tabs = getDocsTabs(doc.variant);
   const crumbs =
-    doc.fm.crumbs ??
+    doc.fm.crumbs?.map((c) => ({ ...c, href: hrefAsPath(c.href) })) ??
     withCrumbsRoot(
       navCrumbs(tabs, doc.slug, doc.fm.title) ?? deriveCrumbs(doc.slug, doc.fm.title),
       config.layout.breadcrumbsRoot,
@@ -116,6 +136,16 @@ export default async function DocsCatchAll({ params }: { params: Promise<{ slug?
   const pathname = doc.slug.length ? `/${doc.slug.join("/")}` : "/";
   const { prev, next } = pageNeighbors(tabs, pathname);
 
+  // A hand-written "On this page" can drift from the headings it links to.
+  for (const id of doc.fm.toc ? missingTocIds(doc.body, doc.fm.toc, { steps: doc.fm.tocSteps }) : []) {
+    console.warn(`[markline] toc: entry #${id} doesn't match any heading on ${pathname}`);
+  }
+
+  if (!warnedMigration.has(pathname) && elementsIn(doc.body).has("MigrationCallout")) {
+    warnedMigration.add(pathname);
+    console.warn(`[markline] <MigrationCallout> is deprecated; use <Callout title="…" icon="…"> (on ${pathname}).`);
+  }
+
   const landing = doc.fm.layout === "landing";
   const content = (
     <MDXRemote
@@ -124,7 +154,13 @@ export default async function DocsCatchAll({ params }: { params: Promise<{ slug?
       options={{
         mdxOptions: {
           format: "mdx",
-          remarkPlugins: landing ? [remarkGfm, remarkLandingProse] : [remarkGfm],
+          remarkPlugins: [
+            remarkGfm,
+            [remarkSafeLinks, { file: doc.sourcePath }],
+            remarkCodeGroupTitles,
+            [remarkTocIds, { steps: doc.fm.tocSteps }],
+            ...(landing ? [remarkLandingProse] : []),
+          ],
           rehypePlugins: [[rehypePrettyCode, prettyCodeOptions]],
         },
         blockJS: false,
@@ -163,7 +199,7 @@ export default async function DocsCatchAll({ params }: { params: Promise<{ slug?
         actionStyle={config.layout.pageActions}
         title={doc.fm.title}
         lede={doc.fm.lede}
-        toc={doc.fm.toc ?? extractToc(doc.body)}
+        toc={doc.fm.toc ? withOffView(doc.fm.toc, doc.body, { steps: doc.fm.tocSteps }) : extractToc(doc.body, { steps: doc.fm.tocSteps })}
         lastUpdated={doc.fm.last_updated}
         editUrl={editUrl}
         feedbackEnabled={feedbackConfig() != null}
@@ -200,7 +236,7 @@ export default async function DocsCatchAll({ params }: { params: Promise<{ slug?
  * /changelog (paged) and /changelog/YYYY/MM/DD, when the content has a
  * changelog/ folder. Anything else under /changelog is an ordinary docs page.
  */
-function renderChangelog(slug: string[]) {
+async function renderChangelog(slug: string[]) {
   const entries = listChangelog();
   if (!entries.length) return undefined;
   const config = loadConfig();
@@ -220,26 +256,29 @@ function renderChangelog(slug: string[]) {
   const date = dateFromSlug(slug);
   if (date) {
     const i = entries.findIndex((e) => e.date === date);
-    if (i < 0) return notFound();
+    if (i < 0) return uncachedNotFound();
     return shell(<ChangelogEntryView entry={entries[i]} newer={entries[i - 1]} older={entries[i + 1]} credit={credit} />);
   }
 
   const page = pageFromSlug(slug);
   if (!page) return undefined;
   const pages = pageCount(entries.length);
-  if (page > pages) return notFound();
-  // docs/changelog.mdx, if it exists, supplies the title, lede and an intro.
+  if (page > pages) return uncachedNotFound();
+  // docs/changelog.mdx, if it exists, supplies the title, lede and an intro,
+  // shown on the first page only. Its headings' ids skip the entries' ids there.
   const intro = getDoc(["changelog"]);
+  const shown = entries.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const reserved = changelogToc(shown).map((i) => i.id);
   return shell(
     <ChangelogView
       title={intro?.fm.title ?? "Changelog"}
       lede={intro?.fm.lede}
       intro={
         intro?.body.trim() && page === 1 ? (
-          <MDXRemote source={intro.body} components={mdxComponents} options={{ mdxOptions: { format: "mdx", remarkPlugins: [remarkGfm], rehypePlugins: [[rehypePrettyCode, prettyCodeOptions]] }, blockJS: false }} />
+          <MDXRemote source={intro.body} components={mdxComponents} options={{ mdxOptions: { format: "mdx", remarkPlugins: [remarkGfm, [remarkSafeLinks, { file: intro.sourcePath }], remarkCodeGroupTitles, [remarkTocIds, { reserved }]], rehypePlugins: [[rehypePrettyCode, prettyCodeOptions]] }, blockJS: false }} />
         ) : undefined
       }
-      entries={entries.slice((page - 1) * PER_PAGE, page * PER_PAGE)}
+      entries={shown}
       page={page}
       pages={pages}
       rss={!!(config.seo.metadataBase ?? process.env.MARKLINE_SITE_URL)}
@@ -260,12 +299,17 @@ function relatedLinks(
   mode: "off" | "collection" | undefined,
 ): PageNavLink[] {
   if (listed?.length) {
+    listed = listed.map(hrefAsPath);
     const labels = new Map(tabs.flatMap((t) => t.sections.flatMap((s) => flattenLinks(s.links))).map((l) => [l.href, l.label]));
     // The page's own title first: a sidebar label is written for its folder
     // ("Overview"), and reads as ambiguous once it's listed elsewhere.
     return listed.map((href) => ({
       href,
-      label: getDoc(href.split("/").filter(Boolean))?.fm.title ?? labels.get(href) ?? href,
+      label:
+        getDoc(href.split("/").filter(Boolean))?.fm.title ??
+        labels.get(href) ??
+        apiOperationLabel(href, loadOpenApi().operationsById) ??
+        href,
     }));
   }
   if (mode !== "collection") return [];

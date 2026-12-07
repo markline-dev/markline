@@ -1,6 +1,9 @@
 import { Children, cloneElement, isValidElement } from "react";
 import Link from "next/link";
 import { resolveVideo } from "@/lib/video";
+import { calloutIcon } from "@/lib/callout-icon";
+import { safeHref, titleNodes, type TitleNode } from "@/lib/inline-title";
+import { hrefAsPath, pathHref } from "@/scripts/url-path.mjs";
 import { isIconPath, navIcon } from "./nav-icons";
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -9,6 +12,19 @@ import { isIconPath, navIcon } from "./nav-icons";
  * ────────────────────────────────────────────────────────────────────────── */
 
 /* ── Admonition callouts: Note / Tip / Info / Warning / Danger / Check ── */
+
+/**
+ * A callout's `icon`, if it asked for one it may have (lib/callout-icon.ts),
+ * else its own. In the tone's colour, and hidden from screen readers: the
+ * title says what the callout is.
+ */
+export function CalloutIconOf({ icon, fallback }: { icon?: unknown; fallback: React.ReactNode }) {
+  const want = calloutIcon(icon);
+  const shown = want?.kind === "text" ? want.text : want ? (navIcon(want.name, 16) ?? fallback) : fallback;
+  return <span className="ic" aria-hidden="true">{shown}</span>;
+}
+
+type AdmonitionProps = { title?: string; icon?: string; children: React.ReactNode };
 
 /** Maps an admonition to the design's three callout tones (.callout / .tone-*). */
 function Admonition({
@@ -24,7 +40,7 @@ function Admonition({
 }) {
   return (
     <div className={`callout tone-${tone}`}>
-      <span className="ic" aria-hidden>{icon}</span>
+      {icon}
       <div className="callout-body">
         {title && <strong>{title}</strong>}
         {children}
@@ -62,23 +78,23 @@ const ICON = {
   ),
 };
 
-export function Note({ title, children }: { title?: string; children: React.ReactNode }) {
-  return <Admonition tone="info" icon={ICON.info} title={title}>{children}</Admonition>;
+export function Note({ title, icon, children }: AdmonitionProps) {
+  return <Admonition tone="info" icon={<CalloutIconOf icon={icon} fallback={ICON.info} />} title={title}>{children}</Admonition>;
 }
-export function Info({ title, children }: { title?: string; children: React.ReactNode }) {
-  return <Admonition tone="info" icon={ICON.info} title={title}>{children}</Admonition>;
+export function Info({ title, icon, children }: AdmonitionProps) {
+  return <Admonition tone="info" icon={<CalloutIconOf icon={icon} fallback={ICON.info} />} title={title}>{children}</Admonition>;
 }
-export function Tip({ title, children }: { title?: string; children: React.ReactNode }) {
-  return <Admonition tone="ok" icon={ICON.tip} title={title}>{children}</Admonition>;
+export function Tip({ title, icon, children }: AdmonitionProps) {
+  return <Admonition tone="ok" icon={<CalloutIconOf icon={icon} fallback={ICON.tip} />} title={title}>{children}</Admonition>;
 }
-export function Check({ title, children }: { title?: string; children: React.ReactNode }) {
-  return <Admonition tone="ok" icon={ICON.check} title={title}>{children}</Admonition>;
+export function Check({ title, icon, children }: AdmonitionProps) {
+  return <Admonition tone="ok" icon={<CalloutIconOf icon={icon} fallback={ICON.check} />} title={title}>{children}</Admonition>;
 }
-export function Warning({ title, children }: { title?: string; children: React.ReactNode }) {
-  return <Admonition tone="warn" icon={ICON.warning} title={title}>{children}</Admonition>;
+export function Warning({ title, icon, children }: AdmonitionProps) {
+  return <Admonition tone="warn" icon={<CalloutIconOf icon={icon} fallback={ICON.warning} />} title={title}>{children}</Admonition>;
 }
-export function Danger({ title, children }: { title?: string; children: React.ReactNode }) {
-  return <Admonition tone="warn" icon={ICON.danger} title={title}>{children}</Admonition>;
+export function Danger({ title, icon, children }: AdmonitionProps) {
+  return <Admonition tone="warn" icon={<CalloutIconOf icon={icon} fallback={ICON.danger} />} title={title}>{children}</Admonition>;
 }
 
 /* ── Cards ── */
@@ -115,6 +131,7 @@ export function Card({
   kicker?: string;
   children?: React.ReactNode;
 }) {
+  const to = safeHref(href);
   const inner = (
     <>
       {kicker && <div className="k">{kicker}</div>}
@@ -123,7 +140,7 @@ export function Card({
           {icon && <span aria-hidden className="ml-card-icon">{cardIcon(icon)}</span>}
           {title}
         </span>
-        {href && CardArrow}
+        {to && CardArrow}
       </div>
       {/* A div, not a <p>: in MDX a body on its own line is already wrapped
           in a <p>, and <p>-in-<p> is invalid nesting → a hydration mismatch
@@ -133,8 +150,8 @@ export function Card({
     </>
   );
   const cls = variant === "tile" ? "next-card next-card--tile" : "next-card";
-  return href ? (
-    <Link href={href} className={cls}>{inner}</Link>
+  return to ? (
+    <Link href={to} className={cls}>{inner}</Link>
   ) : (
     <div className={cls}>{inner}</div>
   );
@@ -160,7 +177,9 @@ export function CardGroup({
 
 /* ── Steps ── */
 
-export function Steps({ children }: { children: React.ReactNode }) {
+/** `toc` lists the step titles in "On this page" (lib/toc.ts reads it from
+ *  the source; frontmatter `toc: steps` does it for every <Steps>). */
+export function Steps({ children }: { children: React.ReactNode; toc?: boolean }) {
   const items = Children.toArray(children).filter(isValidElement);
   return (
     <div className="steps">
@@ -171,13 +190,44 @@ export function Steps({ children }: { children: React.ReactNode }) {
   );
 }
 
-type StepProps = { title?: string; children: React.ReactNode; __num?: number };
+/** `id` comes from remarkTocIds, on the steps listed in "On this page". */
+type StepProps = { title?: string; id?: string; children: React.ReactNode; __num?: number };
 
-export function Step({ title, children, __num }: StepProps) {
+/** A title's inline Markdown (lib/inline-title.ts) as elements. Never raw
+ *  HTML; a link whose URL was refused keeps only its text. */
+function InlineTitle({ nodes }: { nodes: TitleNode[] }) {
+  return (
+    <>
+      {nodes.map((n, i) => {
+        switch (n.type) {
+          case "text":
+            return n.value;
+          case "code":
+            return <code key={i}>{n.value}</code>;
+          case "strong":
+            return <strong key={i}><InlineTitle nodes={n.children} /></strong>;
+          case "em":
+            return <em key={i}><InlineTitle nodes={n.children} /></em>;
+          case "del":
+            return <del key={i}><InlineTitle nodes={n.children} /></del>;
+          case "link":
+            if (!n.href) return <InlineTitle key={i} nodes={n.children} />;
+            return /^(https?:|mailto:)/i.test(n.href) ? (
+              <a key={i} href={n.href} target="_blank" rel="noopener noreferrer"><InlineTitle nodes={n.children} /></a>
+            ) : (
+              <Link key={i} href={pathHref(hrefAsPath(n.href))}><InlineTitle nodes={n.children} /></Link>
+            );
+        }
+      })}
+    </>
+  );
+}
+
+export function Step({ title, id, children, __num }: StepProps) {
   return (
     <div className="step">
       <span className="num">{__num}</span>
-      {title && <h3>{title}</h3>}
+      {title && <h3 id={id}><InlineTitle nodes={titleNodes(title)} /></h3>}
       <div className="step-body">{children}</div>
     </div>
   );
@@ -256,21 +306,25 @@ export function LinkItem({
   icon?: string;
 }) {
   const ic = icon === "none" ? null : icon ? navIcon(icon, 20) ?? PageIcon : PageIcon;
+  const to = safeHref(href);
+  const inner = (
+    <>
+      <span className="ml-link-txt">
+        <span className="ml-link-t">{title}</span>
+        {(meta || description) && (
+          <span className="ml-link-d">
+            {meta && <span className="ml-link-m">{meta}</span>}
+            {meta && description && " · "}
+            {description}
+          </span>
+        )}
+      </span>
+      {ic && <span className="ml-link-ic">{ic}</span>}
+    </>
+  );
   return (
     <li>
-      <Link href={href} className="ml-link">
-        <span className="ml-link-txt">
-          <span className="ml-link-t">{title}</span>
-          {(meta || description) && (
-            <span className="ml-link-d">
-              {meta && <span className="ml-link-m">{meta}</span>}
-              {meta && description && " · "}
-              {description}
-            </span>
-          )}
-        </span>
-        {ic && <span className="ml-link-ic">{ic}</span>}
-      </Link>
+      {to ? <Link href={to} className="ml-link">{inner}</Link> : <span className="ml-link">{inner}</span>}
     </li>
   );
 }

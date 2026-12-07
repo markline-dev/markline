@@ -8,7 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { prepareWorkDir } from "./staging-folder.mjs";
+import { depsDir, linkDeps, nextPackageJson } from "./deps.mjs";
+import { loadSiteEnv } from "./site-env.mjs";
 import { isLocalTemplate, scaffold } from "./scaffold.mjs";
+import { stagePublic } from "./stage-public.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, ".."); // the Next app (this package root)
@@ -22,6 +26,7 @@ const CONFIG_PATH = fs.existsSync(path.join(CONTENT_DIR, "markline.json"))
 // into a working dir in the consumer's project and run Next from there.
 const WORK_DIR = path.join(CONTENT_DIR, ".markline");
 const SEARCH_SCRIPT = path.join(WORK_DIR, "scripts", "build-search.mjs");
+const STATS_SCRIPT = path.join(WORK_DIR, "scripts", "github-stats.mjs");
 const TEMPLATE_DIR = path.join(APP_DIR, "templates", "init");
 
 // App source to stage into WORK_DIR (everything Next needs except node_modules).
@@ -31,14 +36,8 @@ const APP_FILES = [
   "tsconfig.json", "next-env.d.ts", "package.json",
 ];
 
-// Resolve Next's CLI entry via Node module resolution rather than a fixed
-// node_modules/.bin path: when @markline/markline is installed as a dependency,
-// npm hoists `next` to the consumer's top-level node_modules, not under our
-// package. Resolving from APP_DIR walks up to wherever `next` actually lives.
 function resolveNextBin() {
-  const req = createRequire(path.join(APP_DIR, "package.json"));
-  const nextPkg = req.resolve("next/package.json");
-  return path.join(path.dirname(nextPkg), "dist", "bin", "next");
+  return path.join(path.dirname(nextPackageJson(APP_DIR)), "dist", "bin", "next");
 }
 
 /**
@@ -46,7 +45,7 @@ function resolveNextBin() {
  * them) and point its node_modules at the consumer's installed dependencies.
  */
 function syncApp() {
-  fs.mkdirSync(WORK_DIR, { recursive: true });
+  prepareWorkDir(WORK_DIR, APP_FILES, process.env.MARKLINE_DIST);
   for (const name of APP_FILES) {
     const src = path.join(APP_DIR, name);
     if (!fs.existsSync(src)) continue;
@@ -56,15 +55,10 @@ function syncApp() {
   }
   // Serve the consumer's own static assets (logo, favicon, images) from /public.
   const pub = path.join(CONTENT_DIR, "public");
-  if (fs.existsSync(pub)) {
-    fs.cpSync(pub, path.join(WORK_DIR, "public"), { recursive: true });
-  }
+  // Also when there's no public/ (any more): what an earlier run copied goes.
+  stagePublic(pub, WORK_DIR);
 
-  const nm = path.join(WORK_DIR, "node_modules");
-  const deps = path.join(CONTENT_DIR, "node_modules");
-  if (!fs.existsSync(nm) && fs.existsSync(deps)) {
-    fs.symlinkSync(deps, nm, "junction");
-  }
+  linkDeps(path.join(WORK_DIR, "node_modules"), depsDir(APP_DIR));
 }
 
 function readPkgVersion() {
@@ -80,6 +74,9 @@ function baseEnv(extra = {}) {
     ...process.env,
     MARKLINE_CONTENT: CONTENT_DIR,
     MARKLINE_CONFIG: CONFIG_PATH,
+    // The project's own public/, so the build never writes over a file there
+    // (scripts/site-files.mjs). Only ever set here, not from an env file.
+    MARKLINE_SITE_PUBLIC: path.join(CONTENT_DIR, "public"),
     ...extra,
   };
 }
@@ -95,6 +92,17 @@ function run(cmd, args, { env = baseEnv(), cwd = APP_DIR } = {}) {
 /** Run the Next CLI via `node <next-bin>` from the staged WORK_DIR. */
 function runNext(args, opts = {}) {
   return run(process.execPath, [resolveNextBin(), ...args], { cwd: WORK_DIR, ...opts });
+}
+
+/**
+ * Next runs from the staged app, so `markline dev ./docs` would look for
+ * .markline/docs. The content is always the current directory; say so rather
+ * than let Next fail on a path the user never wrote.
+ */
+function refusePositional(cmd, args) {
+  if (!args[0] || args[0].startsWith("-")) return;
+  console.error(`\n  markline ${cmd} doesn't take "${args[0]}". Run it from your docs folder.\n`);
+  process.exit(1);
 }
 
 function requireConfig() {
@@ -176,40 +184,47 @@ const COMMANDS = {
     console.log(`    markline dev\n`);
   },
 
-  async dev() {
+  async dev(args) {
+    refusePositional("dev", args);
     requireConfig();
     syncApp();
-    await runNext(["dev"], { env: baseEnv() });
+    // GitHub stars for the first paint; never stops dev starting.
+    await run(process.execPath, [STATS_SCRIPT], { env: baseEnv(), cwd: WORK_DIR }).catch(() => {});
+    await runNext(["dev", ...args], { env: baseEnv() });
   },
 
-  async build() {
+  async build(args) {
+    refusePositional("build", args);
     requireConfig();
     syncApp();
     const env = baseEnv();
     await buildSearch(env);
-    await runNext(["build"], { env });
+    await runNext(["build", ...args], { env });
   },
 
-  async start() {
+  async start(args) {
+    refusePositional("start", args);
     requireConfig();
     syncApp();
-    await runNext(["start"], { env: baseEnv() });
+    await runNext(["start", ...args], { env: baseEnv() });
   },
 
-  async export() {
+  async export(args) {
+    if (args.length) console.error(`  markline export takes no flags; ignoring: ${args.join(" ")}`);
     requireConfig();
     syncApp();
     const env = baseEnv({ MARKLINE_EXPORT: "1" });
     await buildSearch(env);
     await runNext(["build"], { env });
-    // Next writes the static site to <work>/out; move it into the consumer's project.
-    const from = path.join(WORK_DIR, "out");
+    // Next writes the static site to its output folder; move it into the consumer's project.
+    const from = path.resolve(WORK_DIR, process.env.MARKLINE_DIST || "out");
     const to = path.join(CONTENT_DIR, "out");
-    if (fs.existsSync(from) && from !== to) {
-      fs.rmSync(to, { recursive: true, force: true });
-      fs.cpSync(from, to, { recursive: true });
-      fs.rmSync(from, { recursive: true, force: true });
+    if (!fs.existsSync(from)) {
+      throw new Error(`The build left no static site at ${from}.`);
     }
+    fs.rmSync(to, { recursive: true, force: true });
+    fs.cpSync(from, to, { recursive: true });
+    fs.rmSync(from, { recursive: true, force: true });
     console.log(`\n  Static site exported to ${path.join(CONTENT_DIR, "out")}\n`);
   },
 
@@ -229,6 +244,7 @@ const COMMANDS = {
     dev          Start the dev server against ./markline.json
     build        Build a production server bundle (Docker / Vercel / start)
     start        Serve a production build
+                 dev, build and start pass extra flags to Next, e.g. dev -p 3001
     export       Build a static HTML site into ./out (any CDN / Pages / S3)
     version      Print the Markline version
     help         Show this help
@@ -247,6 +263,7 @@ async function main() {
     process.exit(1);
   }
   try {
+    if (["dev", "build", "start", "export"].includes(cmd)) loadSiteEnv(APP_DIR, CONTENT_DIR, WORK_DIR, cmd === "dev");
     await handler(args);
   } catch (err) {
     console.error(`\n  ${err instanceof Error ? err.message : err}\n`);

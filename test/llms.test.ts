@@ -7,7 +7,8 @@ import path from "node:path";
 
 type Doc = { url: string; title: string; lede?: string; body: string; layout?: string };
 type Llms = {
-  pageMarkdown: (d: Pick<Doc, "title" | "lede" | "body">) => string;
+  pageMarkdown: (d: Pick<Doc, "title" | "lede" | "body">, opts?: { base?: string }) => string;
+  absoluteLinks: (md: string, base?: string) => string;
   markdownPath: (url: string) => string;
   pathFromMarkdown: (p: string) => string;
   sectionIds: (docs: Pick<Doc, "url">[]) => string[];
@@ -247,3 +248,30 @@ test("the manifest replaces what's at its path, and removal never throws", async
   }
 });
 
+
+test("links to the site are made absolute against the site's URL, code is left alone", async () => {
+  const { absoluteLinks, pageMarkdown } = await load();
+  const base = "https://x.dev/docs";
+  const md = [
+    "See [Quickstart](/quickstart) and <a href=\"/otp\">OTP</a>.",
+    "Elsewhere: [a](https://y.dev/a), [b](//cdn.y/b), [c](#c).",
+    "Inline `[x](/x)` stays.",
+    "```md",
+    "[y](/y)",
+    "```",
+  ].join("\n");
+  assert.equal(
+    absoluteLinks(md, base),
+    [
+      "See [Quickstart](https://x.dev/docs/quickstart) and <a href=\"https://x.dev/docs/otp\">OTP</a>.",
+      "Elsewhere: [a](https://y.dev/a), [b](//cdn.y/b), [c](#c).",
+      "Inline `[x](/x)` stays.",
+      "```md",
+      "[y](/y)",
+      "```",
+    ].join("\n"),
+  );
+  assert.equal(absoluteLinks(md, ""), md);
+  assert.equal(pageMarkdown({ title: "T", body: "[Q](/q)" }, { base: base + "/" }), "# T\n\n[Q](https://x.dev/docs/q)\n");
+  assert.equal(pageMarkdown({ title: "T", body: "[Q](/q)" }), "# T\n\n[Q](/q)\n");
+});

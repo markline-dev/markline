@@ -195,6 +195,9 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
+- **Links in spec descriptions keep the base path.** With `MARKLINE_BASE_PATH`
+  set, a description's link to a page of the site (`[Quickstart](/quickstart)`)
+  pointed outside the site; it now gets the base path, as other links do.
 - **The sidebar's search box fits beside "Ask AI".** In a 240–256px sidebar
   the magnifier shrank to nothing and the ⌘K hint was cut off at the edge.
   The box now says "Search" when it's short of room and drops the ⌘K hint

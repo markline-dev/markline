@@ -195,6 +195,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
+- **`llms-full.txt` and each page's `.md` link to the site with absolute URLs.**
+  A link to another page (`[Quickstart](/quickstart)`) was copied as written,
+  so read out of context, or under a base path, it led nowhere. With
+  `seo.metadataBase` (or `MARKLINE_SITE_URL`) set, it now points at the page's
+  full URL; code is left as written.
 - **The sidebar's search box fits beside "Ask AI".** In a 240–256px sidebar
   the magnifier shrank to nothing and the ⌘K hint was cut off at the edge.
   The box now says "Search" when it's short of room and drops the ⌘K hint

@@ -36,12 +36,29 @@ export function mdxToMarkdown(md) {
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** A page as one Markdown document: its title, lede, then its body. */
-export function pageMarkdown(doc) {
+/**
+ * Links to pages of the site ("](/quickstart)", href="/otp") made absolute
+ * against `base`, the site's URL: read out of context by an agent, or under a
+ * base path, a site-relative link leads nowhere. Code (fenced or inline) is
+ * left as written. No `base`, no change.
+ */
+export function absoluteLinks(md, base) {
+  if (!base) return md;
+  const b = String(base).replace(/\/$/, "");
+  const prose = (s) => s.replace(/\]\(\/(?!\/)/g, `](${b}/`).replace(/href="\/(?!\/)/g, `href="${b}/`);
+  return md
+    .split(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$)/m)
+    .map((part, i) => (i % 2 ? part : part.split(/(`[^`\n]*`)/).map((s, j) => (j % 2 ? s : prose(s))).join("")))
+    .join("");
+}
+
+/** A page as one Markdown document: its title, lede, then its body, with
+ *  links to the site absolute when `opts.base` (the site's URL) is known. */
+export function pageMarkdown(doc, opts = {}) {
   let md = `# ${doc.title}\n\n`;
   if (doc.lede) md += `${doc.lede}\n\n`;
   md += mdxToMarkdown(doc.body);
-  return `${md.trim()}\n`;
+  return `${absoluteLinks(md.trim(), opts.base)}\n`;
 }
 
 /** Where a page's Markdown is served: "/a/b" → "/a/b.md", "/" → "/index.md". */

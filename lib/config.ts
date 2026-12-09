@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { contentRoot } from "./paths";
+import { langSetting } from "./lang";
 import { limitOf, MAX_LIMIT } from "./ai/rate-limit";
 import { hrefAsPath } from "@/scripts/url-path.mjs";
 import { BLOCKED_LINKS, quoteHref, safeHref } from "@/scripts/safe-href.mjs";
@@ -504,7 +505,8 @@ export type MarklineConfig = {
   /**
    * The site's language, as a language code ("es", "pt-BR"): the pages'
    * `<html lang>`. Defaults to the first locale's id, or "en". Ignored when
-   * there are several locales: each page then takes its locale's id.
+   * the language switcher runs (several locales and no versions): each page
+   * then takes its locale's id.
    */
   lang?: string;
   layout: LayoutConfig;
@@ -584,7 +586,7 @@ const DEFAULT_CONFIG: MarklineConfig = {
 function mergeConfig(base: MarklineConfig, user: Partial<MarklineConfig>): MarklineConfig {
   return {
     name: user.name ?? base.name,
-    lang: user.lang ?? base.lang,
+    lang: langSetting(user.lang) ?? base.lang,
     template: user.template,
     layout: { ...base.layout, ...user.layout },
     // Fully recursive, so a user can override one cssVariables entry without

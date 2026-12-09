@@ -103,6 +103,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   line. `yaml` is now a direct dependency, at the version already installed.
 
 ### Changed
+- **Search matches word forms in the site's language.** The search index is
+  built in the site's language (`lang` in markline.json, else the default
+  locale's id, else `en`) instead of always English, so on a Spanish site
+  «enviar» also finds «envío» and «enviando». Sites without either setting
+  are unchanged.
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI
   document declares (`tags`, or `info.tags` in 3.0) now gets a page, with its
   description, for the channels that carry it; before, the declaration was

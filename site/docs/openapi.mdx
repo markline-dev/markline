@@ -16,6 +16,8 @@ toc:
     label: The playground
   - id: events-webhooks
     label: Events & webhooks
+  - id: yaml-specs
+    label: YAML specs
   - id: mdx-overlays
     label: MDX overlays
   - id: ai-page-actions
@@ -34,7 +36,8 @@ code rails (cURL / Node / Python / Go), and an inline **request explorer**.
 
 <Steps>
   <Step title="Drop in your OpenAPI document">
-    Put it at `api/openapi.json` in your content root. A remote URL works too —
+    Put it at `api/openapi.json` in your content root, or write it in YAML as
+    `api/openapi.yaml` or `api/openapi.yml`. A remote URL works too —
     snapshot it into that file at build time so your docs never depend on a
     live service.
     ```
@@ -721,6 +724,23 @@ list, on the event's own section and on an endpoint's Triggers chips. `api.event
   `var(--c-cyan)`. They repeat once a resource has more events than colours.
   Unset, Markline's own purple, cyan, pink, tan, green, orange, yellow and red.
 </ParamField>
+
+## YAML specs
+
+Markline looks for `api/openapi.json`, then `openapi.yaml`, then `openapi.yml`,
+and reads the first it finds; if there's more than one, the build says which it
+ignored. A YAML spec gives the same reference as the JSON it stands for.
+
+YAML is read as plain data, by the same rules as a
+[YAML AsyncAPI document](/asyncapi#add-a-document): anchors, aliases and `<<`
+merge keys work, custom tags and dates stay plain values, repeated keys are an
+error, and a document whose aliases expand too far is refused. For a part used
+many times, use `$ref` rather than an alias: one anchor can be used fewer than
+100 times.
+
+A YAML spec that can't be read doesn't fail the build. The build prints why, with
+the line for a syntax error, and the site is built without that spec's
+operations. A broken `openapi.json` does fail it.
 
 ## MDX overlays
 

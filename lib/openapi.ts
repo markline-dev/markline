@@ -21,6 +21,7 @@ import {
   type TagSection,
 } from "./openapi-tag-config";
 import { pruneSpec } from "@/scripts/openapi-prune.mjs";
+import { openApiFile, openApiWarnings, readOpenApiFile } from "@/scripts/openapi-read.mjs";
 import { WEBSOCKETS_TAG, type AsyncChannel } from "./asyncapi";
 import { asyncApiFile, channelExtras, isStandIn, readApiSpec, type ChannelExtras } from "@/scripts/asyncapi-build.mjs";
 import { loadConfig } from "./config";
@@ -196,20 +197,21 @@ const EMPTY_DOC: OpenAPIDoc = {
 
 /**
  * Filesystem path to an OpenAPI spec. The default version lives at
- * `<content>/api/openapi.json`; a named version `id` lives at
+ * `<content>/api/openapi.json` (or `.yaml`, `.yml`); a named version `id` lives at
  * `<content>/<id>/api/openapi.json` — the same per-id folder convention the
  * docs use (`<content>/<id>/docs`).
  */
 export function apiSpecPath(variantId?: string): string {
-  return variantId
-    ? path.join(contentRoot(), variantId, "api", "openapi.json")
-    : path.join(contentRoot(), "api", "openapi.json");
+  return openApiFile(variantDir(variantId));
 }
 
 /** Whether the content has an OpenAPI spec (docs-only sites don't). Pass a
- *  version id to check that version's spec. */
+ *  version id to check that version's spec. A YAML one that can't be read is no
+ *  spec; a broken openapi.json is one, and fails when it's loaded. */
 export function hasOpenApiSpec(variantId?: string): boolean {
-  return fs.existsSync(apiSpecPath(variantId));
+  const file = apiSpecPath(variantId);
+  if (!fs.existsSync(file)) return false;
+  return file.endsWith(".json") || !readOpenApiFile(variantDir(variantId))?.error;
 }
 
 /**
@@ -220,7 +222,8 @@ export function hasOpenApiSpec(variantId?: string): boolean {
  */
 export function hasApiReference(variantId?: string): boolean {
   if (hasOpenApiSpec(variantId)) return true;
-  if (!fs.existsSync(asyncApiFile(variantDir(variantId), loadConfig().api))) return false;
+  // Loading is also what says, in `next dev`, why a YAML spec couldn't be read.
+  if (!fs.existsSync(apiSpecPath(variantId)) && !fs.existsSync(asyncApiFile(variantDir(variantId), loadConfig().api))) return false;
   return loadOpenApi(variantId).tags.length > 0;
 }
 
@@ -233,7 +236,9 @@ export function loadOpenApi(variantId?: string): OpenAPIDoc {
   const api = loadConfig().api;
   // The spec, or (a version with only an AsyncAPI document) one with no operations.
   const raw = readApiSpec(variantDir(variantId), api);
+  const fileWarnings = openApiWarnings(variantDir(variantId));
   if (!raw) {
+    sayInDev(fileWarnings, variantId);
     _cache.set(key, EMPTY_DOC);
     return EMPTY_DOC;
   }
@@ -252,13 +257,17 @@ export function loadOpenApi(variantId?: string): OpenAPIDoc {
     configChecks: !(variantId && isStandIn(raw)),
   });
   if (read) placeChannels(doc, placement);
-  // A build prints these once, from scripts/build-search.mjs; its page workers
-  // would each repeat them. Labelled with the version, as the build labels them.
-  if (process.env.NODE_ENV !== "production") {
-    warnOnce(variantId ? doc.warnings.map((w) => w.replace("[markline]", `[markline] (version ${variantId})`)) : doc.warnings);
-  }
+  doc.warnings.unshift(...fileWarnings);
+  sayInDev(doc.warnings, variantId);
   _cache.set(key, doc);
   return doc;
+}
+
+/** A build prints these once, from scripts/build-search.mjs; its page workers
+ *  would each repeat them. Labelled with the version, as the build labels them. */
+function sayInDev(warnings: string[], variantId?: string) {
+  if (process.env.NODE_ENV === "production") return;
+  warnOnce(variantId ? warnings.map((w) => w.replace("[markline]", `[markline] (version ${variantId})`)) : warnings);
 }
 
 export { WEBSOCKETS_TAG };
@@ -309,9 +318,9 @@ function warnOnce(warnings: string[]) {
 export function loadOpenApiRoot(variantId?: string): any {
   const key = variantId ?? "";
   if (_roots.has(key)) return _roots.get(key);
-  const file = apiSpecPath(variantId);
-  const root = fs.existsSync(file)
-    ? pruneSpec(JSON.parse(fs.readFileSync(file, "utf8")), loadConfig().api.hideExtensions ?? DEFAULT_HIDE_EXTENSIONS)
+  const spec = readOpenApiFile(variantDir(variantId))?.spec;
+  const root = spec
+    ? pruneSpec(spec, loadConfig().api.hideExtensions ?? DEFAULT_HIDE_EXTENSIONS)
     : {};
   _roots.set(key, root);
   return root;

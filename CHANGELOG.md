@@ -105,6 +105,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   for a site written in one language other than English, without setting up
   `i18n`. A site with a single locale now uses that locale's id too (it got
   `en` before).
+- **YAML OpenAPI specs.** `api/openapi.yaml` or `api/openapi.yml` is read like
+  `openapi.json`, in each version's folder too, by the rules YAML AsyncAPI
+  documents have. `openapi.json` is read first when there are several, and the
+  build names the ignored ones. A YAML spec that can't be read is named with
+  its line, and the site is built without it.
 
 ### Changed
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI

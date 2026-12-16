@@ -13,7 +13,7 @@ import * as pagefind from "pagefind";
 import { apiIndexLines, apiSearchRecords, resourcePages, specWarnings } from "./openapi-order.mjs";
 import { asyncApiReport, channelExtras, channelLlms, channelRecords, isStandIn, missingFileWarnings, readApiSpec } from "./asyncapi-build.mjs";
 import { searchGroups, searchTrails } from "./search-groups.mjs";
-import { markdownPath, mdxToMarkdown, pageMarkdown, sectionIds, sectionIndex } from "./llms.mjs";
+import { absoluteLinks, markdownPath, mdxToMarkdown, pageMarkdown, sectionIds, sectionIndex } from "./llms.mjs";
 import { removeGeneratedFiles, writeManifest } from "./generated-files.mjs";
 import { siteFiles } from "./site-files.mjs";
 import { hrefAsPath, pathHref } from "./url-path.mjs";
@@ -390,7 +390,7 @@ function writeLlms(root) {
   for (const d of ordered) {
     full += `\n\n---\n\n# ${d.title}\n\n`;
     if (d.lede) full += `${d.lede}\n\n`;
-    full += `${d.body}\n`;
+    full += `${absoluteLinks(d.body, base)}\n`;
   }
   full += channels.full;
 
@@ -426,7 +426,7 @@ function writeLlms(root) {
   const docCount = sections.reduce((n, s) => n + s.pages.length, 0) + leftover.length;
   console.log(`[markline] llms.txt (${docCount} docs, ${apis.length} API resources) + llms-full.txt -> public/`);
 
-  writeMarkdownFiles(root, cfg, { name, abs }, sectionList, out);
+  writeMarkdownFiles(root, cfg, { name, abs, base }, sectionList, out);
   out.finish();
 }
 
@@ -511,7 +511,7 @@ function writeMarkdownFiles(root, cfg, opts, sectionList, out) {
     if (d.layout === "landing") continue;
     // With entries, /changelog is them; its .mdx is only the intro.
     if (d.url === "/changelog" && changelogEntries(root).length) continue;
-    out.write(markdownPath(d.url).slice(1), pageMarkdown(d));
+    out.write(markdownPath(d.url).slice(1), pageMarkdown(d, { base: opts.base }));
   }
   for (const id of sectionList) out.write(`${id}/llms.txt`, sectionIndex(cfg, docs, id, opts));
 

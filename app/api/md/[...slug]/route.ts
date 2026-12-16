@@ -1,6 +1,7 @@
 import { getDoc } from "@/lib/docs";
 import { listChangelog } from "@/lib/changelog";
 import { CHANGELOG_PATH } from "@/lib/changelog-core";
+import { loadConfig } from "@/lib/config";
 import { pageMarkdown, pathFromMarkdown } from "@/scripts/llms.mjs";
 
 // A page's Markdown at <page>.md (next.config.mjs rewrites /x/y.md here).
@@ -17,7 +18,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   // With entries, /changelog is them; its .mdx is only the intro (as in the build).
   const introOnly = pathname === CHANGELOG_PATH && listChangelog().length > 0;
   if (!doc || doc.fm.layout === "landing" || introOnly) return new Response("Not found\n", { status: 404 });
-  return new Response(pageMarkdown({ title: doc.fm.title, lede: doc.fm.lede, body: doc.body }), {
+  // Links to the site made absolute, as the build's files have them.
+  const base = String(loadConfig().seo.metadataBase ?? process.env.MARKLINE_SITE_URL ?? "").replace(/\/$/, "");
+  return new Response(pageMarkdown({ title: doc.fm.title, lede: doc.fm.lede, body: doc.body }, { base }), {
     headers: { "content-type": "text/markdown; charset=utf-8" },
   });
 }

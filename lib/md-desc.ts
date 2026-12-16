@@ -12,12 +12,21 @@ import { safeHref } from "@/scripts/safe-href.mjs";
 // schema keeps only the elements and attributes GFM produces (links, code,
 // tables, lists). A link's href follows the rule every link does
 // (scripts/safe-href.mjs): javascript:, data:, vbscript: and file: go, while
-// mailto:, tel: or an app's own scheme stay.
+// mailto:, tel: or an app's own scheme stay. A link to a page of the site
+// ("/guide") gets the base path: unlike next/link, a plain <a> doesn't.
 type Hast = { type: string; properties?: Record<string, unknown>; children?: Hast[] };
 const schema = { ...defaultSchema, protocols: { ...defaultSchema.protocols, href: undefined } };
+const withBasePath = (href: string) => {
+  const base = process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH ?? "";
+  if (!base || !href.startsWith("/") || href.startsWith("//")) return href;
+  return href === base || href.startsWith(`${base}/`) ? href : `${base}${href}`;
+};
 const rehypeSafeHrefs = () => (tree: Hast) => {
   const walk = (n: Hast) => {
-    if (n.type === "element" && n.properties && "href" in n.properties && !safeHref(n.properties.href)) delete n.properties.href;
+    if (n.type === "element" && n.properties && "href" in n.properties) {
+      if (!safeHref(n.properties.href)) delete n.properties.href;
+      else if (typeof n.properties.href === "string") n.properties.href = withBasePath(n.properties.href);
+    }
     n.children?.forEach(walk);
   };
   walk(tree);

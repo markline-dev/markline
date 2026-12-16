@@ -55,3 +55,16 @@ test("mdToText truncates on a word boundary with an ellipsis", () => {
   assert.ok(out!.endsWith("…"));
   assert.ok(!out!.includes("  "));
 });
+
+test("a link to a page of the site gets the base path; others don't", () => {
+  const before = process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH;
+  process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH = "/docs";
+  try {
+    assert.equal(mdToHtml("[l](/guide#a)"), '<a href="/docs/guide#a">l</a>');
+    assert.equal(mdToHtml("[l](/docs/guide)"), '<a href="/docs/guide">l</a>');
+    for (const u of ["https://x.dev/a", "//cdn.x/a", "#a", "mailto:a@b.c"]) assert.equal(mdToHtml(`[l](<${u}>)`), `<a href="${u}">l</a>`, u);
+  } finally {
+    if (before === undefined) delete process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH;
+    else process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH = before;
+  }
+});

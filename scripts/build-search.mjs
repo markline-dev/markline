@@ -13,6 +13,7 @@ import * as pagefind from "pagefind";
 import { apiIndexLines, apiSearchRecords, resourcePages, specWarnings } from "./openapi-order.mjs";
 import { asyncApiReport, channelExtras, channelLlms, channelRecords, isStandIn, missingFileWarnings, readApiSpec } from "./asyncapi-build.mjs";
 import { searchGroups, searchTrails } from "./search-groups.mjs";
+import { searchLang } from "./search-lang.mjs";
 import { markdownPath, mdxToMarkdown, pageMarkdown, sectionIds, sectionIndex } from "./llms.mjs";
 import { removeGeneratedFiles, writeManifest } from "./generated-files.mjs";
 import { siteFiles } from "./site-files.mjs";
@@ -655,13 +656,15 @@ async function main() {
   if (records.some((r) => r.meta === "API reference")) order.push("API reference");
   if (records.some((r) => r.meta === "Changelog") && !order.includes("Changelog")) order.push("Changelog");
 
+  // Pagefind stems words in the site's language.
+  const language = searchLang(loadJsonConfig(root));
   const { index } = await pagefind.createIndex();
   for (const r of records) {
     const group = groupOf(r);
     await index.addCustomRecord({
       url: pathHref(r.url),
       content: `${r.title}. ${r.content}`,
-      language: "en",
+      language,
       meta: { title: r.title, ...((r.meta ?? trails.get(r.url) ?? group) ? { section: r.meta ?? trails.get(r.url) ?? group } : {}) },
       ...(group ? { filters: { group: [group] } } : {}),
     });

@@ -66,9 +66,10 @@ function loadOperationMdx(operationId: string, variantId?: string): MdxSource | 
   }
 }
 
-/** Slugify a tag/section name for matching a content file. */
+/** Slugify a tag/section name for matching a content file: the tag's URL
+ *  slug, so `api/sections/<slug>.mdx` is named like the page. */
 function sectionSlug(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return tagSlug(name);
 }
 
 /**

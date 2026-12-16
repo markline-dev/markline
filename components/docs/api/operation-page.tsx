@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { JSONSchema, OpenAPIDoc, OpenAPIOperation } from "@/lib/openapi";
 import { resolveSchema } from "@/lib/openapi";
 import { normalizeField } from "@/lib/openapi-schema";
@@ -62,7 +63,7 @@ export function ApiOperationPage({
               <span key={i}>
                 {i > 0 && <span className="sep">/</span>}
                 {c.href ? (
-                  <a href={c.href}>{c.label}</a>
+                  <Link href={c.href}>{c.label}</Link>
                 ) : (
                   <span className={i === crumbs.length - 1 ? "cur" : undefined}>{c.label}</span>
                 )}

@@ -333,6 +333,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
 - **Search and LLM links to a WebSocket channel titled like one of its page's
   events** ("Event done" beside the event `done`) land on the channel, numbered
   past the event as the page numbers it.
+- **A parameter an operation declares again shows once.** One declared on the
+  path and again on the operation (same name and `in`) was listed twice; the
+  operation's now replaces the path's, on the page and in samples, Try it and
+  the Markdown. A query or header parameter the operation hides stays hidden
+  there, though the path declares it too.
 
 ## 0.1.8
 

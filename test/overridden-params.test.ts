@@ -108,3 +108,69 @@ test("a hidden parameter replaces the path's visible one, and doesn't bring it b
   assert.deepEqual(hiddenPathParams(spec, EXTS), [{ name: "a", where: ["GET /x/{a}/{b}"] }]);
   assert.equal(JSON.stringify(spec), before, "the spec given isn't changed");
 });
+
+// Each way a parameter can be hidden, alone in its spec, so none covers for another.
+const forms: Record<string, { own: unknown; parameters?: Record<string, unknown>; schemas?: Record<string, unknown> }> = {
+  "flagged itself": { own: param("query", "q", "SECRET_q", hidden) },
+  "flagged beside its $ref": { own: { $ref: "#/components/parameters/Q", ...hidden }, parameters: { Q: param("query", "q", "SECRET_q") } },
+  "flagged on the component": { own: { $ref: "#/components/parameters/Q" }, parameters: { Q: param("query", "q", "SECRET_q", hidden) } },
+  "flagged on its schema": { own: param("query", "q", "SECRET_q", { schema: { type: "string", ...hidden } }) },
+  "with a hidden schema component": { own: param("query", "q", "SECRET_q", { schema: { $ref: "#/components/schemas/S" } }), schemas: { S: { type: "string", ...hidden } } },
+  "on its schema, by $ref": { own: { $ref: "#/components/parameters/Q" }, parameters: { Q: param("query", "q", "SECRET_q", { schema: { type: "string", ...hidden } }) } },
+};
+for (const [form, { own, parameters = {}, schemas = {} }] of Object.entries(forms)) {
+  for (const method of ["get", "post", "delete"]) {
+    test(`hidden ${form}, on a ${method}: the path's doesn't come back`, () => {
+      const sibling = method === "get" ? "put" : "get";
+      const spec = specOf({ parameters: [param("query", "q", "PATH_q"), param("query", "r", "PATH_r")], [method]: op("hides", [own]), [sibling]: op("shows") }, parameters);
+      Object.assign(spec.components, { schemas });
+      const { said, everything } = read(spec);
+      assert.deepEqual(said("hides", "query"), [["r", "PATH_r"]]);
+      assert.deepEqual(said("shows", "query"), [["q", "PATH_q"], ["r", "PATH_r"]]);
+      assert.doesNotMatch(everything("hides"), /SECRET_|PATH_q/);
+    });
+  }
+}
+
+test("the path's parameter can be a $ref: hidden by the operation, it doesn't come back", () => {
+  const { said } = read(specOf({ parameters: [{ $ref: "#/components/parameters/Q" }], put: op("hides", [param("query", "q", "SECRET_q", hidden)]), get: op("shows") }, { Q: param("query", "q", "REF_q") }));
+  assert.deepEqual(said("hides", "query"), []);
+  assert.deepEqual(said("shows", "query"), [["q", "REF_q"]]);
+});
+
+test("the build's list follows $refs on either side when an operation declares a parameter again", () => {
+  const ref = { $ref: "#/components/parameters/A" };
+  // The path's is a hidden $ref, the operation's visible; then the operation's is the $ref.
+  assert.deepEqual(hiddenPathParams(specOf({ parameters: [ref], get: op("get", [param("path", "a", "OP_a")]) }, { A: param("path", "a", "SECRET_a", hidden) }), EXTS), []);
+  assert.deepEqual(hiddenPathParams(specOf({ parameters: [param("path", "a", "SECRET_a", hidden)], get: op("get", [ref]) }, { A: param("path", "a", "REF_a") }), EXTS), []);
+});
+
+test("a hidden path parameter every operation declares again leaves nothing of its component in the root", () => {
+  const spec = specOf(
+    {
+      parameters: [{ $ref: "#/components/parameters/A", ...hidden }, param("query", "q", "PATH_q")],
+      get: op("get", [param("path", "a", "OP_a"), param("query", "q", "SECRET_q", hidden)]),
+    },
+    { A: param("path", "a", "SECRET_a") },
+  );
+  const { root, said } = read(spec);
+  assert.deepEqual(said("get", "path"), [["a", "OP_a"]]);
+  assert.deepEqual(said("get", "query"), []);
+  assert.doesNotMatch(JSON.stringify(root), /SECRET_/);
+  assert.deepEqual((root as typeof spec).components.parameters, {});
+});
+
+test("parameters that aren't a list, null entries and a name twice in one list don't break the merge", () => {
+  for (const odd of [null, {}, "x", undefined]) {
+    assert.deepEqual(read(specOf({ parameters: odd, get: op("get", [param("query", "q", "OP_q")]) })).said("get", "query"), [["q", "OP_q"]]);
+    assert.deepEqual(read(specOf({ parameters: [param("query", "q", "PATH_q")], get: { ...op("get"), parameters: odd } })).said("get", "query"), [["q", "PATH_q"]]);
+  }
+  const nulls = specOf({ parameters: [null, param("query", "q", "PATH_q"), null], get: op("get", [null, param("query", "q", "SECRET_q", hidden)]), put: op("put", [null, param("query", "q", "OP_q")]) });
+  assert.deepEqual(read(nulls).said("get", "query"), []);
+  assert.deepEqual(read(nulls).said("put", "query"), [["q", "OP_q"]]);
+  assert.deepEqual(hiddenPathParams(nulls, EXTS), []);
+  // Twice on the path: the operation's replaces both. Twice on the operation: both stay, as written.
+  const twice = specOf({ parameters: [param("query", "q", "PATH_1"), param("query", "q", "PATH_2")], get: op("get", [param("query", "q", "OP_q")]), put: op("put", [param("query", "q", "OP_1"), param("query", "q", "OP_2")]) });
+  assert.deepEqual(read(twice).said("get", "query"), [["q", "OP_q"]]);
+  assert.deepEqual(read(twice).said("put", "query"), [["q", "OP_1"], ["q", "OP_2"]]);
+});

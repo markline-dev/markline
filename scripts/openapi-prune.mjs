@@ -374,6 +374,9 @@ class Pruner {
       if (this.hidesShared(given)) {
         // Each operation gets its own full list, so a hidden one goes from that operation only.
         const { parameters: shared, ...rest } = given;
+        // A hidden one that every operation declares again is in none of those lists:
+        // note it here, so its component still goes from the root.
+        for (const p of shared) this.pathStub(p);
         item = rest;
         for (const m of METHODS) {
           if (isNode(given[m])) item[m] = { ...given[m], parameters: mergeParameters(shared, given[m].parameters, (p) => this.resolve(p)) };

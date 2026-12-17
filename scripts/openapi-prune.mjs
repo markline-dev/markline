@@ -32,6 +32,32 @@ const hasProps = (s) => isNode(s.properties) && Object.keys(s.properties).length
 const isNull = (s) =>
   isNode(s) && (s.type === "null" || s.const === null || (Array.isArray(s.type) && s.type.length === 1 && s.type[0] === "null"));
 
+/** What makes two parameters the same one: name and `in`. Header names ignore case. */
+function parameterKey(p) {
+  if (!isNode(p) || typeof p.name !== "string") return undefined;
+  return `${p.in} ${p.in === "header" ? p.name.toLowerCase() : p.name}`;
+}
+
+/**
+ * An operation's parameters: the path item's, each replaced in its place by the
+ * operation's own of the same name and `in`, then the rest of the operation's.
+ * `resolve` follows a `$ref`; the entries themselves come back as written.
+ */
+export function mergeParameters(shared, own, resolve) {
+  const key = (p) => parameterKey(resolve(p));
+  const mine = Array.isArray(own) ? own : [];
+  const used = new Set();
+  const out = (Array.isArray(shared) ? shared : []).flatMap((p) => {
+    const k = key(p);
+    const over = k === undefined ? [] : mine.filter((o) => key(o) === k);
+    if (!over.length) return [p];
+    if (used.has(k)) return [];
+    used.add(k);
+    return over;
+  });
+  return [...out, ...mine.filter((o) => !used.has(key(o)))];
+}
+
 class Pruner {
   /** `$ref` strings of deleted components. */
   gone = new Set();
@@ -322,14 +348,39 @@ class Pruner {
     return out;
   }
 
+  /**
+   * Whether an operation hides a parameter its path item declares too. Dropping
+   * only the operation's would bring the path item's back.
+   */
+  hidesShared(item) {
+    const resolve = (p) => this.resolve(p);
+    const shared = new Set((Array.isArray(item.parameters) ? item.parameters : []).map((p) => parameterKey(resolve(p))).filter(Boolean));
+    return shared.size > 0 && METHODS.some((m) =>
+      Array.isArray(item[m]?.parameters) &&
+      item[m].parameters.some((p) => shared.has(parameterKey(resolve(p))) && this.paramHidden(p)),
+    );
+  }
+
   /** A `paths`-shaped map, without hidden path items and the operations in them. */
   pathItems(items) {
     const out = {};
-    for (const [key, item] of Object.entries(isNode(items) ? items : {})) {
-      if (this.refGone(item)) continue;
-      if (!isNode(item)) {
-        out[key] = item;
+    for (const [key, given] of Object.entries(isNode(items) ? items : {})) {
+      if (this.refGone(given)) continue;
+      if (!isNode(given)) {
+        out[key] = given;
         continue;
+      }
+      let item = given;
+      if (this.hidesShared(given)) {
+        // Each operation gets its own full list, so a hidden one goes from that operation only.
+        const { parameters: shared, ...rest } = given;
+        // A hidden one that every operation declares again is in none of those lists:
+        // note it here, so its component still goes from the root.
+        for (const p of shared) this.pathStub(p);
+        item = rest;
+        for (const m of METHODS) {
+          if (isNode(given[m])) item[m] = { ...given[m], parameters: mergeParameters(shared, given[m].parameters, (p) => this.resolve(p)) };
+        }
       }
       const kept = { ...item };
       for (const m of METHODS) {
@@ -417,14 +468,10 @@ export function hiddenPathParams(raw, hideExtensions, skipOperation = () => fals
   if (!hideExtensions.length || !isNode(raw)) return [];
   const pruner = new Pruner(raw, hideExtensions);
   const found = new Map();
-  const named = (p) => {
-    const t = pruner.resolve(p);
-    return isNode(t) && typeof t.name === "string" ? `${t.in} ${t.name}` : undefined;
-  };
-  const visit = (list, where, overridden = new Set()) => {
-    for (const p of Array.isArray(list) ? list : []) {
+  const visit = (list, where) => {
+    for (const p of list) {
       const stub = pruner.pathStub(p);
-      if (!stub || overridden.has(`path ${stub.name}`)) continue;
+      if (!stub) continue;
       if (!found.has(stub.name)) found.set(stub.name, []);
       const at = found.get(stub.name);
       if (!at.includes(where)) at.push(where);
@@ -435,10 +482,7 @@ export function hiddenPathParams(raw, hideExtensions, skipOperation = () => fals
       if (!isNode(item) || pruner.refGone(item)) continue;
       for (const m of METHODS) {
         if (!isNode(item[m]) || pruner.ownFlag(item[m]) || skipOperation(item[m])) continue;
-        // A path-level parameter the operation declares again is the operation's.
-        const own = new Set((Array.isArray(item[m].parameters) ? item[m].parameters : []).map(named).filter(Boolean));
-        visit(item.parameters, `${m.toUpperCase()} ${route}`, own);
-        visit(item[m].parameters, `${m.toUpperCase()} ${route}`);
+        visit(mergeParameters(item.parameters, item[m].parameters, (p) => pruner.resolve(p)), `${m.toUpperCase()} ${route}`);
       }
     }
   }

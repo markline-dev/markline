@@ -20,7 +20,7 @@ import {
   type TagOptions,
   type TagSection,
 } from "./openapi-tag-config";
-import { pruneSpec } from "@/scripts/openapi-prune.mjs";
+import { mergeParameters, pruneSpec } from "@/scripts/openapi-prune.mjs";
 import { openApiFile, openApiWarnings, readOpenApiFile } from "@/scripts/openapi-read.mjs";
 import { WEBSOCKETS_TAG, type AsyncChannel } from "./asyncapi";
 import { asyncApiFile, channelExtras, isStandIn, readApiSpec, type ChannelExtras } from "@/scripts/asyncapi-build.mjs";
@@ -357,7 +357,7 @@ export function normalize(input: any, opts: NormalizeOptions = {}): OpenAPIDoc {
         op.operationId ?? slugifyOpId(method, pathStr);
 
       const params: OpenAPIOperation["parameters"] = { path: [], query: [], header: [] };
-      for (const p of [...(pathItem.parameters ?? []), ...(op.parameters ?? [])]) {
+      for (const p of mergeParameters(pathItem.parameters, op.parameters, (x) => resolveRef(x, raw))) {
         const resolved = resolveRef(p, raw) as OpenAPIParameter | undefined;
         if (!resolved) continue;
         if (resolved.in === "path") params.path.push(resolved);

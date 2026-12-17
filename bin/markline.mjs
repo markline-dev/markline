@@ -249,7 +249,7 @@ const COMMANDS = {
     version      Print the Markline version
     help         Show this help
 
-  Content lives in the current directory: markline.json, docs/*.mdx, api/openapi.json
+  Content lives in the current directory: markline.json, docs/*.mdx, api/openapi.json (or .yaml, .yml)
 `);
   },
 };

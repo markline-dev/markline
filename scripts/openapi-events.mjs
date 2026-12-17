@@ -3,10 +3,12 @@
  *
  * Normalizes the four sources into {@link OpenAPIEvent}: root `webhooks`
  * (OpenAPI 3.1), root `x-webhooks` (Redoc), per-operation `callbacks`, and the
- * `x-events` extension (tag- or operation-level). Pure and dependency-free, so
- * it's unit-testable in isolation. Plain JS so the build script uses the same
+ * `x-events` extension (tag- or operation-level). Pure, so it's
+ * unit-testable in isolation. Plain JS so the build script uses the same
  * rules as the pages (pageEvents: which events land on each page).
  */
+
+import { findRef } from "./openapi-ref.mjs";
 
 const METHODS = ["get", "post", "put", "patch", "delete", "options", "head"];
 
@@ -15,16 +17,13 @@ export function eventAnchor(name) {
   return `event-${name.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`;
 }
 
-/** Minimal local `$ref` resolver (kept pure so this module has no runtime deps). */
+/** The node a local `$ref` points at, through chains. */
 function resolveRef(node, root, seen = new Set()) {
   if (!node || typeof node !== "object") return node;
   if (typeof node.$ref === "string") {
     if (seen.has(node.$ref)) return {};
     seen.add(node.$ref);
-    const parts = node.$ref.replace(/^#\//, "").split("/");
-    let cur = root;
-    for (const p of parts) cur = cur?.[p];
-    return resolveRef(cur, root, seen);
+    return resolveRef(findRef(root, node.$ref)?.node, root, seen);
   }
   return node;
 }

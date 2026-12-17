@@ -21,6 +21,7 @@ import {
   type TagSection,
 } from "./openapi-tag-config";
 import { mergeParameters, pruneSpec } from "@/scripts/openapi-prune.mjs";
+import { findRef } from "@/scripts/openapi-ref.mjs";
 import { openApiFile, openApiWarnings, readOpenApiFile } from "@/scripts/openapi-read.mjs";
 import { WEBSOCKETS_TAG, type AsyncChannel } from "./asyncapi";
 import { asyncApiFile, channelExtras, isStandIn, readApiSpec, type ChannelExtras } from "@/scripts/asyncapi-build.mjs";
@@ -542,10 +543,7 @@ export function resolveRef(node: any, root: any, seen = new Set<string>()): any 
   if (node.$ref && typeof node.$ref === "string") {
     if (seen.has(node.$ref)) return { type: "object", description: "(recursive)" };
     seen.add(node.$ref);
-    const parts = node.$ref.replace(/^#\//, "").split("/");
-    let cur: any = root;
-    for (const p of parts) cur = cur?.[p];
-    return resolveRef(cur, root, seen);
+    return resolveRef(findRef(root, node.$ref)?.node, root, seen);
   }
   return node;
 }

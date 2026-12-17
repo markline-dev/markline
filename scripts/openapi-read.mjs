@@ -31,7 +31,7 @@ function readYamlSpec(file) {
   if (hit?.digest === digest) return hit.read;
   const { value, error } = readYaml(text);
   const read = error
-    ? { error: `${name} isn't valid YAML (${error})` }
+    ? { error: `${name} ${error}` }
     : !value || typeof value !== "object" || Array.isArray(value)
       ? { error: `${name} isn't an OpenAPI document` }
       : { spec: value };

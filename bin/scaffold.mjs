@@ -14,6 +14,12 @@ export function copyDir(src, dest) {
   }
 }
 
+/** Drop the default starter's api/openapi.json when a YAML spec is beside it: the JSON is read first, so the sample would win. */
+function dropSampleSpec(target) {
+  const api = path.join(target, "api");
+  if (["openapi.yaml", "openapi.yml"].some((f) => fs.existsSync(path.join(api, f)))) fs.rmSync(path.join(api, "openapi.json"), { force: true });
+}
+
 export function isLocalTemplate(spec) {
   return spec.startsWith("./") || spec.startsWith("../") || path.isAbsolute(spec);
 }
@@ -30,15 +36,17 @@ export function scaffold(target, { initDir, spec, tplDir }) {
   copyDir(initDir, target);
   if (hadGitignore) fs.rmSync(path.join(target, "_gitignore"));
   else fs.renameSync(path.join(target, "_gitignore"), path.join(target, ".gitignore"));
+  dropSampleSpec(target);
   if (!tplDir) return;
 
   // The template's starter files replace the matching default ones.
   const starter = path.join(tplDir, "starter");
   if (fs.existsSync(starter)) {
     copyDir(starter, target);
+    if (!fs.existsSync(path.join(starter, "api", "openapi.json"))) dropSampleSpec(target);
     // A starter with its own navigation and no API tab (a help center, say)
     // doesn't want the default starter's sample spec: Markline builds an API
-    // reference whenever api/openapi.json exists, and nothing would link to it.
+    // reference whenever there's a spec in api/, and nothing would link to it.
     const own = path.join(starter, "markline.json");
     if (fs.existsSync(own) && !fs.existsSync(path.join(starter, "api"))) {
       const tabs = JSON.parse(fs.readFileSync(own, "utf8")).navigation?.tabs ?? [];

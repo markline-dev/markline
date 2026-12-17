@@ -237,9 +237,12 @@ export function loadOpenApi(variantId?: string): OpenAPIDoc {
   // The spec, or (a version with only an AsyncAPI document) one with no operations.
   const raw = readApiSpec(variantDir(variantId), api);
   const fileWarnings = openApiWarnings(variantDir(variantId));
+  // A YAML spec that can't be read isn't remembered, so fixing it under `next dev`
+  // shows its pages without a restart.
+  const unreadable = !!readOpenApiFile(variantDir(variantId))?.error;
   if (!raw) {
     sayInDev(fileWarnings, variantId);
-    _cache.set(key, EMPTY_DOC);
+    if (!unreadable) _cache.set(key, EMPTY_DOC);
     return EMPTY_DOC;
   }
   // The AsyncAPI document beside it, read once: what it adds to the plan, then its channels.
@@ -259,7 +262,7 @@ export function loadOpenApi(variantId?: string): OpenAPIDoc {
   if (read) placeChannels(doc, placement);
   doc.warnings.unshift(...fileWarnings);
   sayInDev(doc.warnings, variantId);
-  _cache.set(key, doc);
+  if (!unreadable) _cache.set(key, doc);
   return doc;
 }
 
@@ -318,11 +321,11 @@ function warnOnce(warnings: string[]) {
 export function loadOpenApiRoot(variantId?: string): any {
   const key = variantId ?? "";
   if (_roots.has(key)) return _roots.get(key);
-  const spec = readOpenApiFile(variantDir(variantId))?.spec;
+  const { spec, error } = readOpenApiFile(variantDir(variantId)) ?? {};
   const root = spec
     ? pruneSpec(spec, loadConfig().api.hideExtensions ?? DEFAULT_HIDE_EXTENSIONS)
     : {};
-  _roots.set(key, root);
+  if (!error) _roots.set(key, root);
   return root;
 }
 

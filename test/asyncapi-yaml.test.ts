@@ -57,10 +57,11 @@ test("a YAML document is read exactly as its JSON twin, 2.x and 3.0", () => {
 
 test("YAML anchors and aliases work; an alias bomb, duplicate keys and broken YAML are refused with a reason", () => {
   assert.deepEqual(readYaml("base: &b { type: string }\nx: *b\n").value, { base: { type: "string" }, x: { type: "string" } });
-  const bomb = ["a: &a [x,x,x,x,x,x,x,x,x]", "b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]", "c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]", "d: [*c,*c,*c,*c,*c,*c,*c,*c,*c]"].join("\n");
-  assert.match(readYaml(bomb).error!, /alias/i);
-  assert.equal(readYaml("a: 1\nb: 2\na: 3\n").error, "line 3: Map keys must be unique");
-  assert.match(readYaml("a: [1,\n").error!, /^line 2: /);
+  // Each level ten aliases to the one before: four levels is the smallest such bomb refused.
+  const levels = ["a0: &a0 [x]", ...[1, 2, 3, 4].map((i) => `a${i}: &a${i} [${Array(10).fill(`*a${i - 1}`).join(",")}]`)];
+  assert.equal(readYaml(levels.join("\n")).error, "repeats its anchors too many times (use $ref for the parts it repeats)");
+  assert.equal(readYaml("a: 1\nb: 2\na: 3\n").error, "isn't valid YAML (line 3: Map keys must be unique)");
+  assert.match(readYaml("a: [1,\n").error!, /^isn't valid YAML \(line 2: /);
   // Plain data only: no YAML 1.1 types or custom tags turn into anything else.
   assert.deepEqual(readYaml("t: !!binary aGk=\nx: !custom 1\n").value, { t: "aGk=", x: "1" });
   const dir = folder({ "api/asyncapi.yaml": "asyncapi: 2.6.0\nchannels:\n  a: 1\n  a: 2\n" });
@@ -70,6 +71,33 @@ test("YAML anchors and aliases work; an alias bomb, duplicate keys and broken YA
   });
   const other = folder({ "api/asyncapi.toml": "x = 1" });
   assert.match(readAsyncApiFile(path.join(other, "api", "asyncapi.toml"))!.warnings[0], /only JSON and YAML AsyncAPI documents are read/);
+});
+
+/** A spec whose operations all use four shared responses, each using one shared error schema, all through aliases. */
+const aliased = (operations: number) =>
+  [
+    "e: &E { type: object }",
+    ...[400, 401, 404, 500].map((s) => `r${s}: &R${s} { schema: *E }`),
+    "paths:",
+    ...Array.from({ length: operations }, (_, i) => `  /p${i}: { 400: *R400, 401: *R401, 404: *R404, 500: *R500 }`),
+  ].join("\n");
+
+test("responses shared through aliases are read, in a large document too", () => {
+  for (const n of [20, 1000]) {
+    const { value, error } = readYaml(aliased(n)) as { value?: any; error?: string };
+    assert.equal(error, undefined);
+    assert.deepEqual(value.paths[`/p${n - 1}`]["404"], { schema: { type: "object" } });
+  }
+});
+
+test("keys that are one key once read are repeats, quoted or not; several merge keys aren't", () => {
+  assert.equal(readYaml("200: a\n'200': b\n").error, "isn't valid YAML (line 2: Map keys must be unique)");
+  assert.deepEqual(readYaml("a: &a {x: 1}\nb: &b {y: 2}\nm:\n  <<: *a\n  <<: *b\n").value, { a: { x: 1 }, b: { y: 2 }, m: { x: 1, y: 2 } });
+});
+
+test("a file with several YAML documents is refused in plain words", () => {
+  assert.equal(readYaml("a: 1\n---\nb: 2\n").error, "holds more than one YAML document (the second starts at line 2); only a file with one can be read");
+  assert.deepEqual(readYaml("---\na: 1\n").value, { a: 1 });
 });
 
 test("the document is api/asyncapi.json, else .yaml, else .yml; a second one is reported as ignored", () => {
@@ -110,11 +138,11 @@ test("a build reads a YAML-only site: its warnings and its pages", () => {
 
 test("an alias inside its own anchor is refused, not looped on; merge keys apply, explicit keys winning", () => {
   const recursive = "payload: &node {type: object, properties: {children: {type: array, items: *node}}}\n";
-  assert.equal(readYaml(recursive).error, "an alias refers to itself; use $ref for a recursive schema");
+  assert.equal(readYaml(recursive).error, "has an alias that refers to itself (use $ref for a recursive schema)");
   const dir = folder({ "api/asyncapi.yaml": `asyncapi: 2.6.0\ninfo: {title: t, version: '1'}\nchannels:\n  /x:\n    subscribe:\n      message:\n        ${recursive}` });
   const read = readAsyncApiFile(path.join(dir, "api", "asyncapi.yaml"))!;
   assert.deepEqual(read.channels, []);
-  assert.match(read.warnings[0], /isn't valid YAML \(an alias refers to itself; use \$ref for a recursive schema\)/);
+  assert.match(read.warnings[0], /asyncapi\.yaml has an alias that refers to itself \(use \$ref for a recursive schema\), so its channels/);
   // The same value twice (not inside itself) is fine.
   assert.deepEqual(readYaml("s: &s {type: string}\na: *s\nb: *s\n").value, { s: { type: "string" }, a: { type: "string" }, b: { type: "string" } });
   assert.deepEqual(readYaml("base: &b {x: 1, y: 1}\nm: {<<: *b, y: 2}\n").value, { base: { x: 1, y: 1 }, m: { x: 1, y: 2 } });

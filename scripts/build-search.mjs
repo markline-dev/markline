@@ -11,6 +11,7 @@ import path from "node:path";
 import matter from "gray-matter";
 import * as pagefind from "pagefind";
 import { openApiWarnings } from "./openapi-read.mjs";
+import { readProxySettings } from "./proxy-settings.mjs";
 import { apiIndexLines, apiSearchRecords, resourcePages, specWarnings } from "./openapi-order.mjs";
 import { asyncApiReport, channelExtras, channelLlms, channelRecords, isStandIn, missingFileWarnings, readApiSpec } from "./asyncapi-build.mjs";
 import { searchGroups, searchTrails } from "./search-groups.mjs";
@@ -119,6 +120,15 @@ function contentPrefixIds(root) {
   }
 }
 
+/** One file the Try it proxy can't read turns it off for every version, as it can't tell which hosts are allowed. */
+function proxyWarning(api) {
+  const playground = api?.playground;
+  const off = playground?.proxy === "never" || playground?.mode === "off" || (!playground?.mode && playground?.enabled === false);
+  if (off || process.env.MARKLINE_EXPORT === "1") return;
+  const { problem } = readProxySettings();
+  if (problem) console.warn(`[markline] ${problem}, so the Try it proxy refuses every request, for every version.`);
+}
+
 function apiRecords(root) {
   const cfg = loadJsonConfig(root);
   const api = cfg.api;
@@ -127,6 +137,7 @@ function apiRecords(root) {
   for (const v of (Array.isArray(cfg.versions) ? cfg.versions : []).slice(1)) {
     for (const w of openApiWarnings(path.join(root, String(v?.id)))) console.warn(w.replace("[markline]", `[markline] (version ${v.id})`));
   }
+  proxyWarning(api);
   // A folder with only an AsyncAPI document reads as a spec with no operations.
   const spec = readApiSpec(root, api);
   if (!spec) {

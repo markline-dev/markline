@@ -76,7 +76,7 @@ test("a YAML spec that can't be read says why, with the line, and counts as none
   const cases: [string, RegExp][] = [
     [BROKEN, /^\[markline\] openapi\.yaml isn't valid YAML \(line 3: Map keys must be unique\), so its operations aren't shown\.$/],
     ["a: [1,\n", /isn't valid YAML \(line 2: /],
-    ["a: &a\n  b: *a\n", /alias refers to itself/],
+    ["a: &a\n  b: *a\n", /openapi\.yaml has an alias that refers to itself/],
     ["", /isn't an OpenAPI document/],
     ["- a\n", /isn't an OpenAPI document/],
     ["just text\n", /isn't an OpenAPI document/],
@@ -125,6 +125,9 @@ test("the Try it proxy takes its servers from a YAML spec, and refuses when one 
   assert.deepEqual(settings(good), { origins: [], found: true, problem: "v1/api/openapi.yml couldn't be read" });
   write(good, { "v1/api/openapi.json": "{ broken" });
   assert.equal(settings(good).problem, "v1/api/openapi.json couldn't be read");
+  // The first version is the root folder: one named after it isn't read, so it adds no host.
+  const spare = folder({ "markline.json": config, "api/openapi.yaml": stringify(spec()), "v2/api/openapi.yaml": stringify(spec("spare", "https://spare.acme.test")) });
+  assert.deepEqual(settings(spare).origins, ["https://api.acme.test"]);
 });
 
 const site = write(path.join(root, "site"), {
@@ -162,11 +165,34 @@ test("the pages read YAML specs per version; a broken one gives no reference, sa
   assert.deepEqual(line("both"), ["[markline] (version both) api/openapi.json and api/openapi.yaml both exist; openapi.json is read and openapi.yaml is ignored."]);
 });
 
+test("a YAML spec fixed while `next dev` runs is read without a restart, beside channels too", async () => {
+  const { hasApiReference, loadOpenApi, loadOpenApiRoot } = await import("../lib/openapi.ts");
+  for (const id of ["late", "latelive"]) {
+    const dir = write(path.join(site, id), { "api/openapi.yaml": BROKEN, ...(id === "latelive" ? { "api/asyncapi.json": asyncDoc } : {}) });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      assert.equal(hasApiReference(id), id === "latelive");
+      assert.equal(loadOpenApi(id).tags.some((t) => t.name === "voices"), false);
+      assert.deepEqual(loadOpenApiRoot(id), {});
+    } finally {
+      console.warn = warn;
+    }
+    write(dir, { "api/openapi.yaml": stringify(spec()) });
+    assert.equal(hasApiReference(id), true);
+    assert.equal(loadOpenApi(id).tags.some((t) => t.name === "voices"), true);
+    assert.ok(loadOpenApiRoot(id).paths["/v1/voices/{id}"]);
+    // Once read, it's remembered.
+    assert.equal(loadOpenApi(id), loadOpenApi(id));
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test("the build says each once, and lists a YAML spec's pages and operations", () => {
   const script = path.join(import.meta.dirname, "..", "scripts", "build-search.mjs");
-  const run = (content: string) => {
+  const run = (content: string, env: Record<string, string> = {}) => {
     const cwd = fs.mkdtempSync(path.join(root, "cwd-"));
-    const r = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: { ...process.env, MARKLINE_CONTENT: content, MARKLINE_CONFIG: path.join(content, "markline.json"), NODE_TEST_CONTEXT: "" } });
+    const r = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: { ...process.env, MARKLINE_CONTENT: content, MARKLINE_CONFIG: path.join(content, "markline.json"), NODE_TEST_CONTEXT: "", ...env } });
     assert.equal(r.status, 0, r.stderr);
     return { out: r.stdout + r.stderr, llms: fs.readFileSync(path.join(cwd, "public", "llms.txt"), "utf8") };
   };
@@ -174,6 +200,14 @@ test("the build says each once, and lists a YAML spec's pages and operations", (
   assert.equal(out.match(/isn't valid YAML/g)?.length, 2);
   assert.equal(out.match(/\(version both\) api\/openapi\.json and/g)?.length, 1);
   assert.match(llms, /\/api-reference\/voices/);
+  // One broken version turns the Try it proxy off for all, which a build that can have the proxy says.
+  const PROXY = /^\[markline\] bad\/api\/openapi\.yaml couldn't be read, so the Try it proxy refuses every request, for every version\.$/gm;
+  assert.equal(out.match(PROXY)?.length, 1);
+  assert.doesNotMatch(run(site, { MARKLINE_EXPORT: "1" }).out, /Try it proxy/);
+  for (const playground of [{ proxy: "never" }, { mode: "off" }, { enabled: false }]) {
+    const dir = folder({ "markline.json": JSON.stringify({ name: "t", api: { playground } }), "docs/index.mdx": "---\ntitle: Hi\n---\n\nHi.\n", "api/openapi.yaml": BROKEN });
+    assert.doesNotMatch(run(dir).out, /Try it proxy/);
+  }
   // The default spec broken: said, and the build still passes.
   const bad = folder({ "markline.json": '{"name":"t"}', "docs/index.mdx": "---\ntitle: Hi\n---\n\nHi.\n", "api/openapi.yml": BROKEN });
   const broken = run(bad);

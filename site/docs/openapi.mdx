@@ -734,13 +734,22 @@ ignored. A YAML spec gives the same reference as the JSON it stands for.
 YAML is read as plain data, by the same rules as a
 [YAML AsyncAPI document](/asyncapi#add-a-document): anchors, aliases and `<<`
 merge keys work, custom tags and dates stay plain values, repeated keys are an
-error, and a document whose aliases expand too far is refused. For a part used
-many times, use `$ref` rather than an alias: one anchor can be used fewer than
-100 times.
+error (`200` and `"200"` are the same key), and a file holds one document.
+Aliases to a shared part are fine, in a large spec too, but a document that
+repeats its anchors too many times is refused. Uses multiply when an anchor
+holds other aliases; use `$ref` for those parts, which has no limit.
 
 A YAML spec that can't be read doesn't fail the build. The build prints why, with
 the line for a syntax error, and the site is built without that spec's
 operations. A broken `openapi.json` does fail it.
+
+It also turns the Try it proxy off for every version, not just the broken one:
+without that spec, Markline can't tell which hosts the proxy may call. The build
+says so, and calls the browser can make directly still work. Once it's fixed,
+rebuild, or restart `markline dev`, to turn the proxy back on.
+
+<Note>`markline init` adds a sample `api/openapi.json`, and JSON is read first.
+Delete the sample when you add your own YAML spec.</Note>
 
 ## MDX overlays
 

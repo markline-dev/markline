@@ -19,11 +19,23 @@
  * keeps nothing of it either. Object examples lose the
  * declared hidden keys. Undeclared keys, examples written as strings and
  * `x-codeSamples` aren't rewritten.
+ *
+ * A `$ref` can point anywhere, not just at a component. What's inside something
+ * flagged is hidden with it. Otherwise the target is moved: its visible part is
+ * kept under MOVED and the `$ref` points there. Left in place, it might be where
+ * nothing is pruned (`$defs`, `#/x-shared/…`), or a list's hidden entries going
+ * would leave `…/parameters/1` pointing at another parameter.
  */
+import { escapeKey, findRef } from "./openapi-ref.mjs";
+
 const METHODS = ["get", "post", "put", "patch", "delete", "options", "head"];
 const COMPONENT_SECTIONS = ["schemas", "responses", "parameters", "requestBodies", "headers", "callbacks", "pathItems"];
 /** Schema keywords holding one schema, or a list of them. */
 const SUBSCHEMA_KEYS = ["not", "contains", "if", "then", "else", "propertyNames"];
+/** Keys whose value maps names to things, so a flag's name in it is only a name. */
+const MAP_KEYS = new Set([...COMPONENT_SECTIONS, "components", "paths", "webhooks", "x-webhooks", "x-events", "properties", "patternProperties", "$defs", "definitions", "content", "examples"]);
+/** Where the pruned root keeps the targets of `$ref`s to anything but a component. */
+const MOVED = "x-markline-refs";
 const STRUCTURAL_KEYS = ["type", "$ref", "properties", "items", "allOf", "anyOf", "oneOf", "enum", "const", "additionalProperties", "format"];
 
 const isNode = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -58,11 +70,22 @@ export function mergeParameters(shared, own, resolve) {
   return [...out, ...mine.filter((o) => !used.has(key(o)))];
 }
 
+/** One way to write where a node is, from the keys leading to it. */
+const refId = (keys) => `#/${keys.map(escapeKey).join("/")}`;
+const componentId = (section, name) => refId(["components", section, name]);
+
+/** Whether these keys lead to a component, which document() prunes where it is. */
+const isComponent = (keys) => keys.length === 3 && keys[0] === "components" && COMPONENT_SECTIONS.includes(keys[1]);
+
 class Pruner {
-  /** `$ref` strings of deleted components. */
+  /** Deleted components, as refId() writes them. */
   gone = new Set();
-  /** `$ref` strings a hidden path parameter was cut away from (pathStub), and the chain behind them. */
+  /** What a hidden path parameter was cut away from (pathStub), and the chain behind it, as refId() writes them. */
   stubbed = new Set();
+  /** The targets to keep under MOVED: refId(), their key there, → the node and how to prune it. The pages prune the document and its root apart, so the keys mustn't depend on order. */
+  moved = new Map();
+  /** Schemas schemaGone() is following a `$ref` into, so a cycle ends. */
+  following = new Set();
   root;
   exts;
 
@@ -72,10 +95,10 @@ class Pruner {
     const components = isNode(root.components) ? root.components : {};
     for (const section of COMPONENT_SECTIONS) {
       for (const [name, item] of Object.entries(isNode(components[section]) ? components[section] : {})) {
-        if (!this.ownFlag(item)) continue;
+        if (!this.refGone(item)) continue;
         // A path parameter can't go, as the URL needs it: it's cut to its name (pathStub).
         if (section === "parameters" && item.in === "path") continue;
-        this.gone.add(`#/components/${section}/${name}`);
+        this.gone.add(componentId(section, name));
       }
     }
     // A schema can be left with nothing but deleted ones, which can do the same
@@ -84,7 +107,7 @@ class Pruner {
     for (let changed = true; changed;) {
       changed = false;
       for (const [name, schema] of Object.entries(schemas)) {
-        const ref = `#/components/schemas/${name}`;
+        const ref = componentId("schemas", name);
         if (this.gone.has(ref) || !this.schemaGone(schema)) continue;
         this.gone.add(ref);
         changed = true;
@@ -101,30 +124,61 @@ class Pruner {
     if (!isNode(node) || typeof node.$ref !== "string") return node;
     if (seen.has(node.$ref)) return undefined;
     seen.add(node.$ref);
-    let cur = this.root;
-    for (const part of node.$ref.replace(/^#\//, "").split("/")) cur = isNode(cur) ? cur[part] : undefined;
-    return this.resolve(cur, seen);
+    return this.resolve(findRef(this.root, node.$ref)?.node, seen);
   }
 
-  /** The node one `$ref` points at, without following further. */
-  resolveOnce(node) {
-    let cur = this.root;
-    for (const part of node.$ref.replace(/^#\//, "").split("/")) cur = isNode(cur) ? cur[part] : undefined;
-    return cur;
-  }
-
-  /** Flagged, or a reference to something deleted or flagged. */
-  refGone(node) {
+  /** Flagged, or a reference (through chains) to something deleted or flagged, or inside it. */
+  refGone(node, seen = new Set()) {
     if (!isNode(node)) return false;
     if (this.ownFlag(node)) return true;
-    if (typeof node.$ref !== "string") return false;
-    return this.gone.has(node.$ref) || this.ownFlag(this.resolve(node));
+    if (typeof node.$ref !== "string" || seen.has(node.$ref)) return false;
+    seen.add(node.$ref);
+    const found = findRef(this.root, node.$ref);
+    if (!found) return false;
+    return this.gone.has(refId(found.keys)) || this.insideHidden(found.keys) || this.refGone(found.node, seen);
   }
 
-  /** Whether nothing visible would be left of this schema. Follows `$ref`s only through `gone`. */
+  /** Whether the node at `keys` is inside something deleted or flagged. */
+  insideHidden(keys) {
+    if (keys.length > 3 && this.gone.has(refId(keys.slice(0, 3)))) return true;
+    let node = this.root;
+    let map = false;
+    for (const key of keys.slice(0, -1)) {
+      node = node[key];
+      map = !map && MAP_KEYS.has(key);
+      if (!map && this.ownFlag(node)) return true;
+    }
+    return false;
+  }
+
+  /** How `gone` and `stubbed` write what a `$ref` points at, as one node can be written several ways. */
+  idOf(ref) {
+    const found = findRef(this.root, ref);
+    return found ? refId(found.keys) : ref;
+  }
+
+  /** A node whose `$ref` points at anything but a component, pointing at its moved target instead (see MOVED). Any other as it is. */
+  move(node, prune) {
+    const found = isNode(node) && typeof node.$ref === "string" ? findRef(this.root, node.$ref) : undefined;
+    if (!found || isComponent(found.keys)) return node;
+    const id = refId(found.keys);
+    if (!this.moved.has(id)) this.moved.set(id, { node: found.node, prune });
+    return { ...node, $ref: refId([MOVED, id]) };
+  }
+
+  /** Whether nothing visible would be left of this schema. Follows a `$ref` to a component only through `gone`. */
   schemaGone(s) {
     if (!isNode(s)) return false;
     if (this.refGone(s)) return true;
+    if (typeof s.$ref === "string") {
+      const found = findRef(this.root, s.$ref);
+      if (found && !isComponent(found.keys) && !this.following.has(found.node)) {
+        this.following.add(found.node);
+        const gone = this.schemaGone(found.node);
+        this.following.delete(found.node);
+        if (gone) return true;
+      }
+    }
     const types = Array.isArray(s.type) ? s.type : [s.type];
     if (types.includes("array") && this.schemaGone(s.items)) return true;
     for (const key of ["anyOf", "oneOf"]) {
@@ -169,7 +223,7 @@ class Pruner {
   /** The visible part of a schema that isn't itself gone. */
   schema(s) {
     if (!isNode(s)) return s;
-    const out = { ...s };
+    const out = { ...this.move(s, (x) => this.schema(x)) };
     if (isNode(s.properties)) {
       const props = {};
       const dropped = new Set();
@@ -180,9 +234,10 @@ class Pruner {
       out.properties = props;
       if (dropped.size && Array.isArray(s.required)) out.required = s.required.filter((r) => !dropped.has(r));
     }
-    if (isNode(s.patternProperties)) {
-      out.patternProperties = Object.fromEntries(
-        Object.entries(s.patternProperties).filter(([, v]) => !this.schemaGone(v)).map(([k, v]) => [k, this.schema(v)]),
+    for (const key of ["patternProperties", "$defs", "definitions"]) {
+      if (!isNode(s[key])) continue;
+      out[key] = Object.fromEntries(
+        Object.entries(s[key]).filter(([, v]) => !this.schemaGone(v)).map(([k, v]) => [k, this.schema(v)]),
       );
     }
     if ("items" in s) {
@@ -202,7 +257,7 @@ class Pruner {
     if (isNode(s.discriminator?.mapping)) {
       out.discriminator = {
         ...s.discriminator,
-        mapping: Object.fromEntries(Object.entries(s.discriminator.mapping).filter(([, ref]) => !this.gone.has(String(ref)))),
+        mapping: Object.fromEntries(Object.entries(s.discriminator.mapping).filter(([, ref]) => !this.gone.has(this.idOf(String(ref))))),
       };
     }
     if ("example" in s) out.example = this.cleanExample(s.example, s);
@@ -243,14 +298,15 @@ class Pruner {
     return out;
   }
 
-  body(item) {
+  body(given) {
+    const item = this.move(given, (x) => this.body(x));
     if (!isNode(item) || !("content" in item)) return item;
     return { ...item, content: this.content(item.content) };
   }
 
   response(item) {
     if (!isNode(item)) return item;
-    const out = { ...item };
+    const out = { ...this.move(item, (x) => this.response(x)) };
     if ("content" in item) out.content = this.content(item.content);
     if (isNode(item.headers)) {
       out.headers = Object.fromEntries(
@@ -263,7 +319,8 @@ class Pruner {
   }
 
   parameter(p) {
-    if (!isNode(p) || typeof p.$ref === "string") return p;
+    if (!isNode(p)) return p;
+    if (typeof p.$ref === "string") return this.move(p, (x) => this.parameter(x));
     const out = { ...p };
     if (this.schemaGone(p.schema)) delete out.schema;
     else if ("schema" in p) out.schema = this.schema(p.schema);
@@ -283,8 +340,8 @@ class Pruner {
     if (target?.in !== "path" || typeof target.name !== "string" || !this.paramHidden(p)) return undefined;
     // The stub replaces the `$ref`; a component only stubbed uses pointed at goes (document()).
     for (let n = p, seen = 0; isNode(n) && typeof n.$ref === "string" && seen < 32; seen++) {
-      this.stubbed.add(n.$ref);
-      n = this.resolveOnce(n);
+      this.stubbed.add(this.idOf(n.$ref));
+      n = findRef(this.root, n.$ref)?.node;
     }
     return { name: target.name, in: "path", required: true };
   }
@@ -318,7 +375,7 @@ class Pruner {
 
   operation(op) {
     if (!isNode(op)) return op;
-    const out = { ...op };
+    const out = { ...this.move(op, (x) => this.operation(x)) };
     if ("parameters" in op) out.parameters = this.parameters(op.parameters);
     if (isNode(op.requestBody)) {
       const body = this.body(op.requestBody);
@@ -340,7 +397,7 @@ class Pruner {
             const target = typeof cb?.$ref === "string" ? this.resolve(cb) : undefined;
             return !isNode(target) || Object.keys(this.pathItems(target)).length > 0;
           })
-          .map(([name, cb]) => [name, isNode(cb) && typeof cb.$ref !== "string" ? this.pathItems(cb) : cb])
+          .map(([name, cb]) => [name, isNode(cb) && typeof cb.$ref !== "string" ? this.pathItems(cb) : this.move(cb, (x) => this.pathItems(x))])
           .filter(([, cb]) => !isNode(cb) || Object.keys(cb).length > 0),
       );
     }
@@ -370,7 +427,7 @@ class Pruner {
         out[key] = given;
         continue;
       }
-      let item = given;
+      let item = this.move(given, (x) => this.pathItems({ x }).x);
       if (this.hidesShared(given)) {
         // Each operation gets its own full list, so a hidden one goes from that operation only.
         const { parameters: shared, ...rest } = given;
@@ -399,7 +456,7 @@ class Pruner {
   section(items, section, each) {
     return Object.fromEntries(
       Object.entries(isNode(items) ? items : {})
-        .filter(([name]) => !this.gone.has(`#/components/${section}/${name}`))
+        .filter(([name]) => !this.gone.has(componentId(section, name)))
         .map(([name, item]) => [name, each(item)]),
     );
   }
@@ -426,14 +483,21 @@ class Pruner {
         if (isNode(c[section])) c[section] = this.section(c[section], section, each[section]);
       }
       out.components = c;
+    }
+    // Pruning one can move another, which the Map then also visits.
+    const moved = {};
+    for (const [id, { node, prune }] of this.moved) moved[id] = prune(node);
+    if (this.moved.size) out[MOVED] = moved;
+    if (isNode(out.components)) {
+      const c = out.components;
       // A path parameter component that hidden uses pointed at, with nothing left
       // pointing at it, would only keep what they hid in the document.
       if (isNode(c.parameters) && this.stubbed.size) {
         for (let changed = true; changed;) {
           changed = false;
-          const used = refsIn(out);
+          const used = new Set([...refsIn(out)].map((ref) => this.idOf(ref)));
           for (const name of Object.keys(c.parameters)) {
-            const ref = `#/components/parameters/${name}`;
+            const ref = componentId("parameters", name);
             if (!this.stubbed.has(ref) || used.has(ref)) continue;
             delete c.parameters[name];
             changed = true;

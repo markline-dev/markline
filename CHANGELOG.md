@@ -338,6 +338,14 @@ All notable changes to `@markline/markline` and `@markline/create`.
   operation's now replaces the path's, on the page and in samples, Try it and
   the Markdown. A query or header parameter the operation hides stays hidden
   there, though the path declares it too.
+- **Hidden fields stay hidden behind any `$ref`.** One pointing somewhere other
+  than a component (`$defs`, another operation's parameter, a custom section)
+  could show what `api.hideExtensions` hides inside it. What's inside something
+  hidden is now hidden with it, and a `$ref` into a list keeps its target when
+  hiding takes an earlier entry.
+- **`$ref`s with escaped characters work.** `~1`, `~0` and `%7B` in a `$ref` are
+  read as `/`, `~` and `{`, so `#/paths/~1v1~1voices/get/parameters/0` and
+  components with a slash in their name show up.
 
 ## 0.1.8
 

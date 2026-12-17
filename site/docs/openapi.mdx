@@ -249,7 +249,7 @@ operations and whole path items (from the reference, search, `llms.txt` and the
 sitemap), webhooks and callbacks, query and header parameters, and fields (from
 tables, samples and Try it), including a field whose `$ref` points at a flagged
 schema. A flagged component is removed along with anything that can't exist
-without it. To follow a vendor's own flag, list the extensions yourself; the list
+without it, and a `$ref` to something inside a hidden part is hidden too. To follow a vendor's own flag, list the extensions yourself; the list
 replaces the default:
 
 ```json title="markline.json"

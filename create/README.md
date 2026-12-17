@@ -50,6 +50,10 @@ npm install @markline/markline
 npx markline init
 ```
 
+Either way, files already in the folder are never replaced, edited or deleted.
+Only the missing ones are added, and the command lists what it kept and what's
+left for you to add.
+
 ## License
 
 MIT

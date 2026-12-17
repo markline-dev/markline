@@ -157,3 +157,22 @@ test("the project `markline init` writes uses current settings, not deprecated o
   const init = JSON.parse(fs.readFileSync(new URL("../templates/init/markline.json", import.meta.url), "utf8"));
   assert.deepEqual(init.api.playground, { mode: "full", proxy: "auto" });
 });
+
+test("a starter's YAML spec replaces the sample openapi.json, which would be read first", async () => {
+  const { scaffold } = await import("../bin/scaffold.mjs" as string);
+  const initDir = path.join(import.meta.dirname, "..", "templates", "init");
+  const make = (starter: Record<string, unknown>, existing: Record<string, unknown> = {}) => {
+    const root = tree({ ...Object.fromEntries(Object.entries(starter).map(([f, b]) => [`tpl/starter/${f}`, b])), "tpl/template.json": { name: "tpl" }, ...Object.fromEntries(Object.entries(existing).map(([f, b]) => [`new/${f}`, b])) });
+    scaffold(path.join(root, "new"), { initDir, spec: "./tpl", tplDir: path.join(root, "tpl") });
+    return fs.readdirSync(path.join(root, "new", "api")).sort();
+  };
+  assert.deepEqual(make({ "api/openapi.yaml": "openapi: 3.1.0\n" }), ["openapi.yaml"]);
+  assert.deepEqual(make({ "api/openapi.yml": "openapi: 3.1.0\n" }), ["openapi.yml"]);
+  // Its own JSON stays, and without a spec the sample does.
+  assert.deepEqual(make({ "api/openapi.yaml": "openapi: 3.1.0\n", "api/openapi.json": {} }), ["openapi.json", "openapi.yaml"]);
+  assert.deepEqual(make({ "api/introduction.mdx": "Hi.\n" }), ["introduction.mdx", "openapi.json"]);
+  // Nor does the sample go over a YAML spec the project already has.
+  const own = tree({ "api/openapi.yaml": "openapi: 3.1.0\n" });
+  scaffold(own, { initDir });
+  assert.deepEqual(fs.readdirSync(path.join(own, "api")), ["openapi.yaml"]);
+});

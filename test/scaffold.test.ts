@@ -106,6 +106,15 @@ for (const command of ["init", "create"] as const) {
     }
   });
 
+  test(`${command}: their openapi.json stays when a YAML spec is beside it`, (t) => {
+    // The sample JSON gives way to a YAML spec; a JSON of theirs doesn't.
+    for (const args of Object.values(TEMPLATES)) {
+      const { dir, status } = run(t, command, { "api/openapi.json": "{}", "api/openapi.yaml": "openapi: 3.1.0\n" }, args);
+      assert.equal(status, 0);
+      assert.deepEqual(fs.readdirSync(path.join(dir, "api")), ["openapi.json", "openapi.yaml"]);
+    }
+  });
+
   test(`${command}: a file or broken link where a folder goes stops it before it writes`, (t) => {
     const { dir, status, out } = run(t, command, { docs: "a file\n" });
     assert.equal(status, 1);

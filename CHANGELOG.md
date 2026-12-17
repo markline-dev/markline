@@ -199,6 +199,12 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
+- **`markline init` and `npm create @markline` never touch your files.** In a
+  folder without a `markline.json` they copied the starter over whatever was
+  there (`docs/index.mdx`, `api/openapi.json`, `package.json`, `Dockerfile`, …),
+  and with the `help-center` template they deleted `api/`. Now they add only the
+  files that are missing, list the ones they kept, and say what to add for the
+  rest to work.
 - **The sidebar's search box fits beside "Ask AI".** In a 240–256px sidebar
   the magnifier shrank to nothing and the ⌘K hint was cut off at the edge.
   The box now says "Search" when it's short of room and drops the ⌘K hint

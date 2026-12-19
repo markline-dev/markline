@@ -10,6 +10,8 @@ toc:
     label: Breadcrumbs & related pages
   - id: layout
     label: Layout
+  - id: visibility
+    label: Visibility
   - id: ask-ai
     label: Ask AI
   - id: changelog-entries
@@ -98,6 +100,15 @@ See [Previous and next links](/configuration#previous-and-next-links).
 <ParamField path="sidebar" type="boolean">
   `false` hides the sidebar on desktop so the page uses the full width.
   Phones still have it in the menu.
+</ParamField>
+
+## Visibility
+
+<ParamField path="unlisted" type="boolean">
+  `true` keeps the page out of search, `llms.txt`, `llms-full.txt` and
+  `sitemap.xml`, for a page people reach by a link you give them. The page and
+  its `.md` are still built, and anyone with the link can open them. The
+  sidebar shows only what `navigation` lists, so leave the page out of it too.
 </ParamField>
 
 ## Ask AI

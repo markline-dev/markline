@@ -45,6 +45,9 @@ export type DocFrontmatter = {
   sidebar?: boolean;
   /** Author-curated starter questions for the Ask AI panel on this page (max 3). */
   aiSuggestions?: string[];
+  /** `true`: the page is reached by link only. It's left out of search,
+   *  llms.txt, llms-full.txt and sitemap.xml (scripts/build-search.mjs). */
+  unlisted?: boolean;
 };
 
 export type Doc = {
@@ -103,6 +106,7 @@ function readMdx(filePath: string): { fm: DocFrontmatter; body: string } {
     aiSuggestions: Array.isArray(data.aiSuggestions)
       ? data.aiSuggestions.filter((s: unknown) => typeof s === "string" && s.trim()).map((s: string) => s.trim()).slice(0, 3)
       : undefined,
+    unlisted: data.unlisted === true ? true : undefined,
   };
   return { fm, body: content };
 }

@@ -11,7 +11,7 @@ import rehypePrettyCode from "rehype-pretty-code";
 import { loadOpenApi, loadOpenApiRoot, hasApiReference } from "@/lib/openapi";
 import { ApiOperationPage } from "@/components/docs/api/operation-page";
 import { MarklineApiRef } from "@/components/docs/api/reference/markline-apiref";
-import { buildApiRefView, tagSlug, parseOpenApiTag } from "@/lib/apiref-view";
+import { buildApiNav, buildApiRefView, tagSlug, parseOpenApiTag } from "@/lib/apiref-view";
 import { mdToText } from "@/lib/md-desc";
 import { mdxComponents } from "@/components/docs/mdx";
 import { getHighlighter, shellEnhancer } from "@/lib/shiki";
@@ -203,7 +203,6 @@ export default async function ApiReferencePage({ params }: { params: Promise<{ s
 
   const overlay = loadOperationMdx(op.operationId, variantId);
   const extendedContent = overlay ? renderMdx(overlay) : undefined;
-  const opView = buildApiRefView(doc, root, parsedTag.slug, variantId);
 
   return (
     <ApiOperationPage
@@ -213,7 +212,7 @@ export default async function ApiReferencePage({ params }: { params: Promise<{ s
       crumbs={crumbs}
       extendedContent={extendedContent}
       base={base}
-      navSections={opView.navSections}
+      navSections={buildApiNav(doc, op.tag)}
     />
   );
 }

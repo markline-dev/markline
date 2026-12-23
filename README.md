@@ -44,7 +44,7 @@ my-docs/
 │   ├── index.mdx
 │   └── quickstart.mdx
 └── api/
-    └── openapi.json   # rendered as an interactive API reference
+    └── openapi.json   # or openapi.yaml; rendered as an interactive API reference
 ```
 
 ## CLI
@@ -184,12 +184,13 @@ client weight, and no UI — the framework is unchanged.
 
 ### API reference content (MDX overlays)
 
-The reference is generated from `api/openapi.json`, but you can layer authored
-MDX on top — full components (callouts, tables, tabs) included:
+The reference is generated from `api/openapi.json` (or `openapi.yaml`,
+`openapi.yml`), but you can layer authored MDX on top — full components
+(callouts, tables, tabs) included:
 
 ```
 api/
-├── openapi.json
+├── openapi.json                  # or openapi.yaml
 ├── introduction.mdx              # replaces the auto API landing page
 ├── sections/<tag>.mdx            # rich summary for an OpenAPI tag/resource
 └── operations/<operationId>.mdx  # extra prose on a single operation page

@@ -2,7 +2,8 @@
 // Scaffold a new Markline docs project:  npm create @markline@latest my-docs
 //
 // Pass `--template <name>` to start from a built-in template or a ./folder.
-// Self-contained: it only writes the starter files. The scaffolded project
+// Self-contained: it only writes the starter files, and never over a file
+// that's already there. The scaffolded project
 // depends on @markline/markline (installed when the user runs `npm install`),
 // so this scaffolder stays tiny and fast.
 
@@ -58,7 +59,7 @@ function sanitizePkgName(name) {
 
 async function main() {
   if (!INIT_DIR || !BUILTIN_DIR || !SCAFFOLD) throw new Error("Markline starter templates not found.");
-  const { scaffold, isLocalTemplate } = await import(pathToFileURL(SCAFFOLD).href);
+  const { scaffold, isLocalTemplate, printKept } = await import(pathToFileURL(SCAFFOLD).href);
   const { dir, template } = parseArgs(process.argv.slice(2));
   const target = dir ? path.resolve(process.cwd(), dir) : process.cwd();
   const name = path.basename(target);
@@ -69,25 +70,16 @@ async function main() {
   }
 
   const tplDir = template ? resolveTemplate(template, isLocalTemplate) : undefined;
-  fs.mkdirSync(target, { recursive: true });
-  scaffold(target, { initDir: INIT_DIR, spec: template, tplDir });
-
-  // Name the scaffolded package after its directory.
-  const pkgPath = path.join(target, "package.json");
-  try {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    pkg.name = sanitizePkgName(name);
-    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
-  } catch {
-    /* leave the template name */
-  }
+  // The scaffolded package is named after its directory.
+  const result = scaffold(target, { initDir: INIT_DIR, spec: template, tplDir, name: sanitizePkgName(name) });
 
   const rel = path.relative(process.cwd(), target) || ".";
   console.log(`\n  Created a Markline docs project in ${rel}${template ? ` using the "${template}" template` : ""}\n`);
+  printKept(result);
   console.log("  Next steps:");
   if (rel !== ".") console.log(`    cd ${rel}`);
-  console.log("    npm install");
-  console.log("    npm run dev\n");
+  if (result.install) console.log(`    ${result.install}`);
+  console.log(`    ${result.dev}\n`);
 }
 
 main().catch((err) => {

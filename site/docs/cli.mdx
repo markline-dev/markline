@@ -26,6 +26,14 @@ toc:
 | `markline version` | Print the installed Markline version. Also `-v` and `--version`. |
 | `markline help` | List the commands. Also `-h`, `--help`, or no command at all. |
 
+`init` works in a folder that already holds a project. It adds only the files
+that aren't there: yours are never replaced, edited or deleted, and it lists the
+ones it kept. Then it says what's left for you to add, such as the `markline`
+scripts in your own `package.json`, or your pages in the sidebar. If `api/`
+already has an OpenAPI or AsyncAPI spec, the sample API is left out. A folder
+with a `markline.json` or `docs.json` is refused.
+`npm create @markline` does the same.
+
 `dev`, `build` and `start` pass any extra flags on to Next, so
 `markline dev -p 3001` serves on port 3001.
 

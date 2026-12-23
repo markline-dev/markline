@@ -11,6 +11,7 @@ import { joinUrl } from "./asyncapi-core.mjs";
 import { pageAnchors } from "./apiref-anchors.mjs";
 import { eventAnchor, pageEvents } from "./openapi-events.mjs";
 import { pruneSpec } from "./openapi-prune.mjs";
+import { readOpenApiFile } from "./openapi-read.mjs";
 
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
@@ -45,11 +46,12 @@ export const isStandIn = (spec) => !!spec && typeof spec === "object" && standIn
 /**
  * The OpenAPI spec in `dir` (the content root, or a version's folder), parsed; a
  * spec with no operations when there's only an AsyncAPI document, so its channels
- * still get pages; null when there's neither.
+ * still get pages; null when there's neither. A YAML spec that can't be read counts
+ * as none (openApiWarnings() says why).
  */
 export function readApiSpec(dir, api) {
-  const file = path.join(dir, "api", "openapi.json");
-  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
+  const read = readOpenApiFile(dir);
+  if (read && !read.error) return read.spec;
   if (!fs.existsSync(asyncApiFile(dir, api))) return null;
   const spec = { openapi: "3.0.0", info: { title: "", version: "" }, paths: {} };
   standIns.add(spec);

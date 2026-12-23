@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { parseDocument } from "yaml";
+import { isScalar, parseDocument } from "yaml";
 import { pruneExample, pruneSchema } from "./openapi-prune.mjs";
 
 /** From the client's side: what it sends, what it receives, or (a 3.0 message no operation names) not said. */
@@ -355,35 +355,56 @@ function v3(raw, refs, servers) {
 }
 
 /**
- * A YAML document's value, or why it can't be read: "line 3: Map keys must be
- * unique". Plain data only (the core schema, no custom tags), duplicate keys are
- * an error, and aliases are capped, so a document can't expand into gigabytes.
+ * A YAML document's value, or what's wrong with it, to follow the file's name:
+ * "isn't valid YAML (line 3: Map keys must be unique)". Plain data only (the core
+ * schema, no custom tags), and duplicate keys are an error.
  */
 export function readYaml(text) {
   try {
-    const doc = parseDocument(text, { schema: "core", merge: true, resolveKnownTags: false, uniqueKeys: true, prettyErrors: true });
+    const doc = parseDocument(text, { schema: "core", merge: true, resolveKnownTags: false, uniqueKeys: sameKey, prettyErrors: true });
     if (doc.errors.length) {
       const e = doc.errors[0];
       const line = e.linePos?.[0]?.line;
-      return { error: `${line ? `line ${line}: ` : ""}${e.message.split("\n")[0].replace(/ at line \d+, column \d+:?$/, "")}` };
+      if (e.code === "MULTIPLE_DOCS") return { error: `holds more than one YAML document${line ? ` (the second starts at line ${line})` : ""}; only a file with one can be read` };
+      return { error: `isn't valid YAML (${line ? `line ${line}: ` : ""}${e.message.split("\n")[0].replace(/ at line \d+, column \d+:?$/, "")})` };
     }
-    const value = doc.toJS({ maxAliasCount: 100 });
+    const value = doc.toJS({ maxAliasCount: MAX_ALIAS_COUNT });
     // An alias inside its own anchor makes a value that contains itself: refuse it
     // rather than let everything that walks the document loop.
-    if (circular(value)) return { error: "an alias refers to itself; use $ref for a recursive schema" };
+    if (circular(value)) return { error: "has an alias that refers to itself (use $ref for a recursive schema)" };
     return { value };
   } catch (e) {
-    return { error: String(e?.message ?? e).split("\n")[0] };
+    const why = String(e?.message ?? e).split("\n")[0];
+    if (/^Excessive alias count/.test(why)) return { error: "repeats its anchors too many times (use $ref for the parts it repeats)" };
+    return { error: `isn't valid YAML (${why})` };
   }
 }
 
-/** Whether a value contains itself (an object among its own ancestors). */
-function circular(value, ancestors = new Set()) {
-  if (!value || typeof value !== "object") return false;
+/**
+ * How far aliases may expand. The library counts an anchor's uses times the most
+ * uses of any anchor inside it, so a shared error schema in a few shared responses
+ * multiplies: 1,000 operations using them come to about 5,000. An alias bomb ten
+ * wide and four deep is over 14,000.
+ */
+const MAX_ALIAS_COUNT = 10_000;
+
+/** Whether two keys of a map are one key of the object it becomes: `200` and `"200"` are. */
+function sameKey(a, b) {
+  if (a === b) return true;
+  if (!isScalar(a) || !isScalar(b)) return false;
+  // A `<<` merge key's value is a symbol, and a map may have several.
+  if (typeof a.value === "symbol" || typeof b.value === "symbol") return a.value === b.value;
+  return String(a.value ?? "") === String(b.value ?? "");
+}
+
+/** Whether a value contains itself (an object among its own ancestors). `clear` holds those already found not to, as aliases share objects. */
+function circular(value, ancestors = new Set(), clear = new Set()) {
+  if (!value || typeof value !== "object" || clear.has(value)) return false;
   if (ancestors.has(value)) return true;
   ancestors.add(value);
-  for (const v of Array.isArray(value) ? value : Object.values(value)) if (circular(v, ancestors)) return true;
+  for (const v of Array.isArray(value) ? value : Object.values(value)) if (circular(v, ancestors, clear)) return true;
   ancestors.delete(value);
+  clear.add(value);
   return false;
 }
 
@@ -599,7 +620,7 @@ function readUncached(file, text, { perspective, showDeprecated, hideExtensions 
   let raw;
   if (yaml) {
     const read = readYaml(text);
-    if (read.error) return { channels: [], warnings: [`[markline] ${name} isn't valid YAML (${read.error}), so its channels aren't shown.`] };
+    if (read.error) return { channels: [], warnings: [`[markline] ${name} ${read.error}, so its channels aren't shown.`] };
     raw = read.value;
   } else {
     try {

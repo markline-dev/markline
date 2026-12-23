@@ -5,6 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { openApiFile, readOpenApiFile } from "./openapi-read.mjs";
 
 /** The http(s) origins of these URLs. A relative server URL has none, and nor does
  *  one with a templated host (https://{region}.api.example.com): it parses, but no
@@ -55,12 +56,14 @@ export function readProxySettings(env = process.env, cwd = process.cwd()) {
   const versions = Array.isArray(config.versions) ? config.versions.slice(1).map((v) => v?.id) : [];
   const urls = [config.api?.baseUrl];
   for (const id of [undefined, ...versions]) {
-    const spec = id ? path.join(root, String(id), "api", "openapi.json") : path.join(root, "api", "openapi.json");
-    if (!fs.existsSync(spec)) continue;
+    const dir = id ? path.join(root, String(id)) : root;
+    const problem = () => ({ origins: [], found, problem: `${id ? `${id}/` : ""}api/${path.basename(openApiFile(dir))} couldn't be read` });
     try {
-      urls.push(...serversIn(JSON.parse(fs.readFileSync(spec, "utf8"))));
+      const read = readOpenApiFile(dir);
+      if (read?.error) return problem();
+      urls.push(...serversIn(read?.spec));
     } catch {
-      return { origins: [], found, problem: `${id ? `${id}/` : ""}api/openapi.json couldn't be read` };
+      return problem();
     }
   }
   return { origins: originsOf(urls), mode: config.api?.playground?.proxy, found };

@@ -11,7 +11,7 @@
  */
 
 /** A name as an id: lowercase, runs of other characters as "-". Unlike tagSlug, accented
- *  letters aren't kept ("Créditos" → "cr-ditos"), so ids already linked to stay as they are. */
+ *  letters aren't kept ("Créditos" → "cr-ditos"), so ids that are already linked to stay the same. */
 export const anchorSlug = (s) =>
   String(s)
     .toLowerCase()

@@ -766,7 +766,9 @@ api/
 ```
 
 - **`sections/<tag>.mdx`** renders as the resource intro. The
-  filename is the slugified tag — `Payment Methods` → `payment-methods.mdx`.
+  filename is the slugified tag — `Payment Methods` → `payment-methods.mdx`,
+  with accents dropped: `Créditos y Saldo` → `creditos-y-saldo.mdx`. A file under
+  the old name (`cr-ditos-y-saldo.mdx`) still loads, with a warning to rename it.
 - **`operations/<operationId>.mdx`** renders between the endpoint path and the
   auto-generated parameters.
 

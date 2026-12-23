@@ -198,7 +198,9 @@ api/
 
 - **`sections/<tag>.mdx`** renders as the resource intro on the reference
   landing (Stripe-style), overriding the OpenAPI tag `description`. The filename
-  is the slugified tag (e.g. `Payment Methods` → `payment-methods.mdx`).
+  is the slugified tag (e.g. `Payment Methods` → `payment-methods.mdx`), with
+  accents dropped (`Créditos y Saldo` → `creditos-y-saldo.mdx`). A file under
+  the old name (`cr-ditos-y-saldo.mdx`) still loads, with a warning to rename it.
 - **`operations/<operationId>.mdx`** renders between the endpoint path and the
   auto-generated parameters on that operation's page.
 - **`editUrl`** — adds an "Edit this page" link; the page's content-relative path

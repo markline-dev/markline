@@ -210,6 +210,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
+- **Tabs, inline code and the lede stay in the column on narrow screens.** A
+  tab bar with a few long titles was wider than a phone screen and pushed the
+  page sideways; it now wraps its tabs inside the column. Inline code and a
+  page's lede break a long path, identifier or URL that can't fit on a line
+  of its own, at any width.
 - **`markline init` and `npm create @markline` never touch your files.** In a
   folder without a `markline.json` they copied the starter over whatever was
   there (`docs/index.mdx`, `api/openapi.json`, `package.json`, `Dockerfile`, …),

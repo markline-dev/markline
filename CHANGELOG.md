@@ -357,8 +357,12 @@ All notable changes to `@markline/markline` and `@markline/create`.
   there, though the path declares it too.
 - **Accented tag names get readable URLs.** A tag like `Créditos y Saldo` now
   has the page `/api-reference/creditos-y-saldo` (it was `cr-ditos-y-saldo`),
-  and its `api/sections/` file, the sitemap and `llms.txt` follow. Sites with
-  such a tag should redirect the old URL.
+  and the sitemap and `llms.txt` list the new URL. Its intro is now read from
+  `api/sections/creditos-y-saldo.mdx`; one still named `cr-ditos-y-saldo.mdx`
+  loads, with a warning to rename it. Markline has no redirect setting, so
+  redirect the old URL on your host. Two tags that differ only by accents
+  (`Resume`, `Résumé`) now share a page, as tags that differ by case do, and
+  the build says so.
 
 ## 0.1.8
 

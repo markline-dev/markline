@@ -10,7 +10,8 @@
  * it. The rule headings follow (`lib/toc`), so "x", "x", "x 1" are x, x-2, x-1.
  */
 
-/** A name as an id: lowercase, runs of other characters as "-" (the same as tagSlug). */
+/** A name as an id: lowercase, runs of other characters as "-". Unlike tagSlug, accented
+ *  letters aren't kept ("Créditos" → "cr-ditos"), so ids already linked to stay as they are. */
 export const anchorSlug = (s) =>
   String(s)
     .toLowerCase()

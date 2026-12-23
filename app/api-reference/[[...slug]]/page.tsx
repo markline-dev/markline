@@ -13,6 +13,7 @@ import { ApiOperationPage } from "@/components/docs/api/operation-page";
 import { MarklineApiRef } from "@/components/docs/api/reference/markline-apiref";
 import { buildApiRefView, tagSlug, parseOpenApiTag } from "@/lib/apiref-view";
 import { mdToText } from "@/lib/md-desc";
+import { sectionIntroFile } from "@/lib/section-intro";
 import { mdxComponents } from "@/components/docs/mdx";
 import { getHighlighter, shellEnhancer } from "@/lib/shiki";
 import { contentRoot, pageSlug } from "@/lib/paths";
@@ -66,20 +67,16 @@ function loadOperationMdx(operationId: string, variantId?: string): MdxSource | 
   }
 }
 
-/** Slugify a tag/section name for matching a content file: the tag's URL
- *  slug, so `api/sections/<slug>.mdx` is named like the page. */
-function sectionSlug(name: string): string {
-  return tagSlug(name);
-}
-
 /**
  * Per-section (tag/resource) MDX summary. If
- * `content/api/sections/<tag-slug>.mdx` exists, its content renders as the
- * resource intro on the API reference — richer than the OpenAPI tag
- * `description` (callouts, tables, links, components).
+ * `content/api/sections/<tag-slug>.mdx` exists (named like the page; see
+ * sectionIntroFile), its content renders as the resource intro on the API
+ * reference — richer than the OpenAPI tag `description` (callouts, tables,
+ * links, components).
  */
 function loadSectionMdx(tagName: string, variantId?: string): MdxSource | null {
-  const file = path.join(apiDir(variantId), "sections", `${sectionSlug(tagName)}.mdx`);
+  const file = sectionIntroFile(path.join(apiDir(variantId), "sections"), tagName);
+  if (!file) return null;
   try {
     return { source: fs.readFileSync(file, "utf8"), file: path.relative(contentRoot(), file) };
   } catch {

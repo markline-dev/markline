@@ -412,6 +412,16 @@ test("two declared tags with one URL are one page, the first's, and both their c
   assert.deepEqual(r.warnings, []);
 });
 
+test("a declared tag is matched by its URL with accents dropped, as tagSlug drops them", () => {
+  // "Spéech" is the spec's "speech" page, and "Résumé" and "Resume" are one page.
+  const r = declaredPlace(
+    declaring([{ name: "Spéech" }, { name: "Résumé" }, { name: "Resume" }], { "/x": sub(["Spéech"]), "/one": sub(["Résumé"]), "/two": sub(["Resume"]) }),
+  );
+  assert.deepEqual(r.order, ["speech", "other", "Résumé"]);
+  assert.deepEqual(r.slugs, ["speech", "other", "resume"]);
+  assert.deepEqual(r.where, { "/x": "speech", "/one": "Résumé", "/two": "Résumé" });
+});
+
 test("declared-tag pages keep the document's order; a name declared twice is the first declaration, hidden flag and all", () => {
   const order = declaredPlace(declaring([{ name: "Zeta" }, { name: "Alpha" }, { name: "Mid" }], { "/a": sub(["Alpha"]), "/m": sub(["Mid"]), "/z": sub(["Zeta"]) }));
   assert.deepEqual(order.order, ["speech", "other", "Zeta", "Alpha", "Mid"]);

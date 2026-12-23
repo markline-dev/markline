@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { stringify } from "yaml";
 import zlib from "node:zlib";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -179,7 +180,8 @@ function site(dir: string, apiMatch: string[], versioned = false, single = false
   fs.mkdirSync(path.join(dir, "api"), { recursive: true });
   if (versioned) {
     fs.mkdirSync(path.join(dir, "v1", "api"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "v1", "api", "openapi.json"), JSON.stringify(v1Spec));
+    // Written in YAML: read like JSON.
+    fs.writeFileSync(path.join(dir, "v1", "api", "openapi.yaml"), stringify(v1Spec));
     // v4's document can't be read: no page, so no picker entry.
     fs.mkdirSync(path.join(dir, "v4", "api"), { recursive: true });
     fs.writeFileSync(path.join(dir, "v4", "api", "asyncapi.json"), "{ not json");
@@ -584,7 +586,8 @@ test("a version whose AsyncAPI document gives no page isn't offered, and has no 
 });
 
 test("the YAML reader stays on the server: no client chunk carries it", { skip }, () => {
-  // A message only the yaml package has; the AsyncAPI-only v3 version above is read from YAML.
+  // A message only the yaml package has; v1's spec and the
+  // AsyncAPI-only v3's document above are read from YAML.
   const chunks = path.join(reference, "_next", "static", "chunks");
   const files: string[] = [];
   const walk = (d: string) => {
@@ -597,7 +600,8 @@ test("the YAML reader stays on the server: no client chunk carries it", { skip }
   assert.ok(files.length > 0);
   const carrying = files.filter((f) => /Excessive alias count indicates a resource exhaustion attack/.test(fs.readFileSync(f, "utf8")));
   assert.deepEqual(carrying, []);
-  // And the YAML document was read.
+  // And the YAML files were read.
+  assert.match(page(reference, "api-reference/v1/others"), /others operation 1/);
   assert.match(page(reference, "api-reference/v3/websockets"), />Onlylive<\/h2>/);
 });
 

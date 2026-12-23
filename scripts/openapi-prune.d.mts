@@ -6,6 +6,8 @@ export function hiddenPathParams(
   hideExtensions: readonly string[],
   skipOperation?: (op: Record<string, unknown>) => boolean,
 ): { name: string; where: string[] }[];
+/** A path item's parameters with the operation's own replacing those of the same name and `in`. */
+export function mergeParameters(shared: unknown, own: unknown, resolve: (p: unknown) => unknown): unknown[];
 export function pruneSpec<T>(raw: T, hideExtensions: readonly string[]): T;
 /** One schema's visible part, for a schema with no `$ref`s left. Undefined when nothing of it is visible. */
 export function pruneSchema<T>(schema: T, hideExtensions: readonly string[]): T | undefined;

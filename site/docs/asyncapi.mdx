@@ -63,8 +63,9 @@ says which it ignored. YAML is read as plain data: anchors, aliases and `<<`
 merge keys work (an alias inside its own anchor is refused; use `$ref` for a
 recursive schema), but
 custom tags and YAML 1.1 types (`!!binary`, timestamps) stay plain values,
-repeated keys are an error, and a document whose aliases expand too far is
-refused. A file that can't be read adds no channels, and the build says why,
+repeated keys are an error (`200` and `"200"` are the same key), and a file holds
+one document. A document that repeats its anchors too many times is refused; use
+`$ref` for the parts it repeats. A file that can't be read adds no channels, and the build says why,
 with the line for YAML (see [Build output](#build-output)).
 
 ## What a channel shows

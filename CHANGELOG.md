@@ -101,6 +101,21 @@ All notable changes to `@markline/markline` and `@markline/create`.
   YAML `api.asyncapi.file`) is read like `asyncapi.json`: as plain data, with
   aliases capped and repeated keys refused, and a broken one named with its
   line. `yaml` is now a direct dependency, at the version already installed.
+- **Site language.** `lang` in markline.json sets the pages' `<html lang>`
+  for a site written in one language other than English, without setting up
+  `i18n`. A site with a single locale now uses that locale's id too (it got
+  `en` before).
+- **YAML OpenAPI specs.** `api/openapi.yaml` or `api/openapi.yml` is read like
+  `openapi.json`, in each version's folder too, by the rules YAML AsyncAPI
+  documents have. `openapi.json` is read first when there are several, and the
+  build names the ignored ones. A YAML spec that can't be read is named with
+  its line, and the site is built without it. A template's starter can ship a
+  YAML spec in place of the sample one.
+- **YAML aliases can be used far more often.** In AsyncAPI documents too: a
+  schema shared by many operations through aliases was refused after about 20 of
+  them. A document that still repeats its anchors too many times, or holds more
+  than one YAML document, is refused with a plainer message, and `200` beside
+  `"200"` now counts as a repeated key.
 
 ### Changed
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI
@@ -200,6 +215,12 @@ All notable changes to `@markline/markline` and `@markline/create`.
   so read out of context, or under a base path, it led nowhere. With
   `seo.metadataBase` (or `MARKLINE_SITE_URL`) set, it now points at the page's
   full URL; code is left as written.
+- **`markline init` and `npm create @markline` never touch your files.** In a
+  folder without a `markline.json` they copied the starter over whatever was
+  there (`docs/index.mdx`, `api/openapi.json`, `package.json`, `Dockerfile`, …),
+  and with the `help-center` template they deleted `api/`. Now they add only the
+  files that are missing, list the ones they kept, and say what to add for the
+  rest to work.
 - **The sidebar's search box fits beside "Ask AI".** In a 240–256px sidebar
   the magnifier shrank to nothing and the ⌘K hint was cut off at the edge.
   The box now says "Search" when it's short of room and drops the ⌘K hint
@@ -334,6 +355,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
 - **Search and LLM links to a WebSocket channel titled like one of its page's
   events** ("Event done" beside the event `done`) land on the channel, numbered
   past the event as the page numbers it.
+- **A parameter an operation declares again shows once.** One declared on the
+  path and again on the operation (same name and `in`) was listed twice; the
+  operation's now replaces the path's, on the page and in samples, Try it and
+  the Markdown. A query or header parameter the operation hides stays hidden
+  there, though the path declares it too.
 
 ## 0.1.8
 

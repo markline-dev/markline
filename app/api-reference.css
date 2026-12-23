@@ -372,7 +372,8 @@
 .ml-apiref .callout.tone-ok { background: color-mix(in srgb, var(--ok) 6%, var(--panel)); }
 .ml-apiref .callout.tone-ok .ic { color: var(--ok); }
 
-/* MDX <Video> in section & operation overlays — also ported from docs.css.
+/* MDX <Video> in section overlays — also ported from docs.css, which already
+   styles it in operation overlays (.api-op-main).
    Without it the iframe falls back to the browser default (300x150 with an
    inset border) and the <figure> keeps its default 40px side margins. */
 .ml-apiref .ml-video { margin: 20px 0 0; }

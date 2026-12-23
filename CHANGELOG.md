@@ -210,9 +210,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
-- **Links in spec descriptions keep the base path.** With `MARKLINE_BASE_PATH`
-  set, a description's link to a page of the site (`[Quickstart](/quickstart)`)
-  pointed outside the site; it now gets the base path, as other links do.
+- **Links and images in spec descriptions keep the base path.** With
+  `MARKLINE_BASE_PATH` set, a description's link to a page of the site
+  (`[Quickstart](/quickstart)`) or image (`![Diagram](/diagram.png)`) pointed
+  outside the site; it now gets the base path, as in pages. Write it without
+  the base path.
 - **`markline init` and `npm create @markline` never touch your files.** In a
   folder without a `markline.json` they copied the starter over whatever was
   there (`docs/index.mdx`, `api/openapi.json`, `package.json`, `Dockerfile`, …),

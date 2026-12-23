@@ -56,7 +56,7 @@ test("mdToText truncates on a word boundary with an ellipsis", () => {
   assert.ok(!out!.includes("  "));
 });
 
-test("a link or image to a path of the site gets the base path; others don't", () => {
+test("a link to a path of the site gets the base path; others don't", () => {
   const before = process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH;
   process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH = "/docs";
   try {
@@ -66,8 +66,8 @@ test("a link or image to a path of the site gets the base path; others don't", (
     // that starts like it still gets it.
     assert.equal(mdToHtml("[l](/docs/guide)"), '<a href="/docs/docs/guide">l</a>');
     assert.equal(mdToHtml("[l](/docs#a)"), '<a href="/docs/docs#a">l</a>');
-    assert.equal(mdToHtml("![d](/a.png)"), '<img src="/docs/a.png" alt="d">');
-    assert.equal(mdToHtml("![d](https://x.dev/a.png)"), '<img src="https://x.dev/a.png" alt="d">');
+    // Images are left as written, like page images (a follow-up for both).
+    assert.equal(mdToHtml("![d](/a.png)"), '<img src="/a.png" alt="d">');
     for (const u of ["https://x.dev/a", "//cdn.x/a", "#a", "mailto:a@b.c"]) assert.equal(mdToHtml(`[l](<${u}>)`), `<a href="${u}">l</a>`, u);
   } finally {
     if (before === undefined) delete process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH;

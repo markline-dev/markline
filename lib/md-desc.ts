@@ -12,9 +12,10 @@ import { safeHref } from "@/scripts/safe-href.mjs";
 // schema keeps only the elements and attributes GFM produces (links, code,
 // tables, lists). A link's href follows the rule every link does
 // (scripts/safe-href.mjs): javascript:, data:, vbscript: and file: go, while
-// mailto:, tel: or an app's own scheme stay. A link or image to a path of the
-// site ("/guide", "/a.png") gets the base path, as in pages: unlike next/link,
-// a plain <a> or <img> doesn't. Write it without the base path.
+// mailto:, tel: or an app's own scheme stay. A link to a path of the site
+// ("/guide") gets the base path, as in pages: unlike next/link, a plain <a>
+// doesn't. Write it without the base path. Images (<img src>) don't get it
+// yet, in pages either.
 type Hast = { type: string; properties?: Record<string, unknown>; children?: Hast[] };
 const schema = { ...defaultSchema, protocols: { ...defaultSchema.protocols, href: undefined } };
 const withBasePath = (href: string) => {
@@ -27,7 +28,6 @@ const rehypeSafeHrefs = () => (tree: Hast) => {
       if (!safeHref(n.properties.href)) delete n.properties.href;
       else if (typeof n.properties.href === "string") n.properties.href = withBasePath(n.properties.href);
     }
-    if (n.type === "element" && typeof n.properties?.src === "string") n.properties.src = withBasePath(n.properties.src);
     n.children?.forEach(walk);
   };
   walk(tree);

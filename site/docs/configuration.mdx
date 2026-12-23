@@ -564,8 +564,11 @@ See [API reference](/openapi) for the full guide — generating the reference, t
   The site's public URL, such as `https://docs.acme.com`. It makes canonical
   links and preview images absolute, and the build needs it for
   `sitemap.xml`, the sitemap line in `robots.txt`, absolute links in
-  [`llms.txt`](/llm-files) and the [changelog's RSS feed](#changelog). For those
-  files, the `MARKLINE_SITE_URL` [environment variable](/cli) works too.
+  [`llms.txt`, `llms-full.txt` and each page's `.md`](/llm-files) and the
+  [changelog's RSS feed](#changelog). For those files, the `MARKLINE_SITE_URL`
+  [environment variable](/cli) works too. Under a
+  [base path](/deployment#sub-path-hosting), include it:
+  `https://acme.github.io/my-repo`.
 </ParamField>
 
 ## Integrations

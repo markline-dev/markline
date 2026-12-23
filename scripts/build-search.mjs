@@ -406,10 +406,11 @@ function writeLlms(root) {
   if (desc) full += `> ${desc}\n\n`;
   for (const d of ordered) {
     full += `\n\n---\n\n# ${d.title}\n\n`;
-    if (d.lede) full += `${d.lede}\n\n`;
+    if (d.lede) full += `${absoluteLinks(d.lede, base, { mdx: false })}\n\n`;
     full += `${absoluteLinks(d.body, base)}\n`;
   }
-  full += channels.full;
+  // Channel descriptions come from the spec: Markdown, not MDX.
+  full += absoluteLinks(channels.full, base, { mdx: false });
 
   out.write("llms.txt", `${idx.trim()}\n`, { say: true });
   out.write("llms-full.txt", `${full.trim().replace(/\n{3,}/g, "\n\n")}\n`, { say: true });

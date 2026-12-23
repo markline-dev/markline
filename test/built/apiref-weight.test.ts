@@ -691,7 +691,7 @@ test("an operation's page isn't taken for the reference: header search and Ask A
   const html = page(holding, "api-reference/thingsOp1");
   assert.match(html, /class="nav-search"/);
   opSidebar(html);
-  assert.doesNotMatch(html, /class="ml-apiref[\s"]/);
+  assert.doesNotMatch(html, /class="[^"]*\bml-apiref\b/);
   // The reference's tag pages keep it.
-  assert.match(page(holding, "api-reference/things"), /class="ml-apiref[\s"]/);
+  assert.match(page(holding, "api-reference/things"), /class="[^"]*\bml-apiref\b/);
 });

@@ -106,7 +106,8 @@ All notable changes to `@markline/markline` and `@markline/create`.
   and its tag's operations as links with this one marked current, so readers
   arriving from search or a shared link keep the menu. Unlike the tag page's
   sidebar it doesn't list WebSocket channels or events yet, and it has no
-  search box or Ask AI button; header search works there as on docs pages.
+  search box, version picker or Ask AI button; header search works there as on
+  docs pages.
 - **Site language.** `lang` in markline.json sets the pages' `<html lang>`
   for a site written in one language other than English, without setting up
   `i18n`. A site with a single locale now uses that locale's id too (it got

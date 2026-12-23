@@ -82,17 +82,22 @@ export function scaffold(target, { initDir, spec, tplDir, name }) {
   }
 
   const ownDocs = ownFiles(target, "docs");
-  const ownSpec = ownFiles(target, "api").find(isSpec);
+  const ownSpecs = ownFiles(target, "api").filter(isSpec);
+  const ownSpec = ownSpecs[0];
   const kept = [];
   // Our spec would mix with theirs, or be read instead of it.
-  if (ownSpec) for (const f of [...files.keys()]) if (isSpec(f) && files.delete(f)) kept.push(ownSpec);
-  // docs/a.mdx is read before docs/a/index.mdx, so adding one can hide the other.
-  const ownPages = new Map(ownDocs.filter(pageUrl).map((f) => [pageUrl(f), f]));
+  if (ownSpec) for (const f of [...files.keys()]) if (isSpec(f) && files.delete(f)) kept.push(...ownSpecs);
+  // docs/a.mdx is read before docs/a/index.mdx, so adding one can hide the
+  // other; and docs/QuickStart.mdx is docs/quickstart.mdx where case doesn't
+  // count (macOS, Windows), and beside it where it does.
+  const ownPages = new Map(ownDocs.filter(pageUrl).map((f) => [pageUrl(f).toLowerCase(), f]));
+  const caseOnly = [];
   for (const f of [...files.keys()]) {
-    const mine = ownPages.get(pageUrl(f));
+    const mine = ownPages.get(pageUrl(f)?.toLowerCase());
     if (!mine) continue;
     files.delete(f);
     kept.push(mine);
+    if (pageUrl(mine) !== pageUrl(f)) caseOnly.push([mine, pageUrl(f)]);
   }
 
   // The two files that aren't copied as they are, when something in them changes.
@@ -106,26 +111,51 @@ export function scaffold(target, { initDir, spec, tplDir, name }) {
   if (name) contents.set("package.json", { ...pkg, name });
 
   refuseBlockedFolders(target, files.keys());
-  fs.mkdirSync(target, { recursive: true });
   const written = new Set();
-  // markline.json last: it marks the project as made, so a run that fails
-  // partway can be run again.
+  const folders = [];
+  // markline.json last: it marks the project as made, so a run that stops
+  // partway can be run again, and adds only what's still missing.
   for (const f of [...files.keys()].sort((a, b) => (a === "markline.json") - (b === "markline.json"))) {
     const src = files.get(f);
     const to = path.join(target, f);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
     const data = contents.has(f) ? JSON.stringify(contents.get(f), null, 2) + "\n" : fs.readFileSync(src);
     try {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
       // "wx" creates the file or fails; it never opens one that's there.
       fs.writeFileSync(to, data, { flag: "wx", mode: fs.statSync(src).mode });
       written.add(f);
     } catch (err) {
-      if (err.code !== "EEXIST") throw err;
-      kept.push(f);
+      if (err.code !== "EEXIST") throw stopped(f, err, written);
+      const there = onDisk(target, f);
+      if (fs.statSync(to, { throwIfNoEntry: false })?.isDirectory()) folders.push(there);
+      else kept.push(there);
     }
   }
 
-  return { kept: [...new Set(kept)].sort(), ...advise(target, { cfg, pkg, files, written, ownDocs, ownSpec }) };
+  return { kept: [...new Set(kept)].sort(), ...advise(target, { cfg, pkg, files, written, ownDocs, ownSpec, caseOnly, folders }) };
+}
+
+/** `f` as it's named in `target`, where case may not count: docs/QuickStart.mdx for docs/quickstart.mdx. */
+function onDisk(target, f) {
+  const parts = f.split("/");
+  let dir = target;
+  return parts
+    .map((part) => {
+      let names = [];
+      try {
+        names = fs.readdirSync(dir);
+      } catch {}
+      const name = names.includes(part) ? part : (names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part);
+      dir = path.join(dir, name);
+      return name;
+    })
+    .join("/");
+}
+
+/** A write that failed for a reason other than the file being there. */
+function stopped(f, err, written) {
+  const done = written.size ? `Written before it stopped: ${some([...written].sort())}.` : "Nothing was written.";
+  return new Error(`Couldn't write ${f} (${err.code ?? err.message}). ${done}\n  Nothing that was there was changed; once it's fixed, run it again: it adds only what's missing.`);
 }
 
 /** `cfg` with the template recorded. */
@@ -145,11 +175,16 @@ function withTemplate(cfg, target, spec, tplDir) {
 const some = (list, max = 8) => list.slice(0, max).join(", ") + (list.length > max ? ` and ${list.length - max} more` : "");
 
 /** What the user has to do for the new files to work beside the ones they had. */
-function advise(target, { cfg, pkg, files, written, ownDocs, ownSpec }) {
+function advise(target, { cfg, pkg, files, written, ownDocs, ownSpec, caseOnly, folders }) {
   const notes = [];
   const listed = new Set(navHrefs(cfg.navigation));
   const pages = ownDocs.filter(pageUrl);
-  const unlisted = pages.filter((f) => !listed.has(pageUrl(f)));
+  const clashing = new Set(caseOnly.map(([mine]) => mine));
+  for (const [mine, url] of caseOnly) {
+    notes.push(`${mine} is the page at ${pageUrl(mine)}, but markline.json links to ${url}.\nWhere case counts (Linux, most hosts) that link finds no page: rename the file or change the link.`);
+  }
+  if (folders.length) notes.push(`Not added, since a folder of yours has the name: ${some(folders.sort())}.`);
+  const unlisted = pages.filter((f) => !listed.has(pageUrl(f)) && !clashing.has(f));
   const samples = [...written].filter(pageUrl);
   if (unlisted.length) notes.push(`Your pages not in the sidebar yet: ${some(unlisted)}.\nAdd them to "navigation" in markline.json.`);
   if (pages.length && samples.length) notes.push(`Sample pages added to your docs: ${some(samples)}.\nDelete any you don't want, with their links in markline.json.`);
@@ -165,12 +200,16 @@ function advise(target, { cfg, pkg, files, written, ownDocs, ownSpec }) {
 
   let install = "npm install";
   let dev = "npm run dev";
-  if (!written.has("package.json")) {
-    let own = {};
+  if (!written.has("package.json") && !folders.includes("package.json")) {
+    let own;
     try {
-      own = JSON.parse(fs.readFileSync(path.join(target, "package.json"), "utf8")) ?? {};
-    } catch {
-      notes.push("Your package.json couldn't be read as JSON.");
+      own = JSON.parse(fs.readFileSync(path.join(target, "package.json"), "utf8"));
+    } catch {}
+    if (!own || typeof own !== "object") {
+      // npm can't install into it until it's fixed.
+      const deps = Object.keys(pkg.dependencies ?? {});
+      notes.push(`Your package.json couldn't be read as JSON, so npm can't use it. Fix it, then run: npm install ${deps.join(" ")}`);
+      return { notes, install: undefined, dev: "npx markline dev" };
     }
     const scripts = own.scripts ?? {};
     const runs = (cmd) => Object.keys(scripts).find((s) => String(scripts[s]).includes(cmd));
@@ -185,13 +224,10 @@ function advise(target, { cfg, pkg, files, written, ownDocs, ownSpec }) {
     dev = script ? `npm run ${script}` : "npx markline dev";
   }
 
-  if (!written.has(".gitignore")) {
+  if (!written.has(".gitignore") && fs.statSync(path.join(target, ".gitignore"), { throwIfNoEntry: false })?.isFile()) {
     const entries = (file) => fs.readFileSync(file, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
     const bare = (l) => l.replace(/^\/|\/$/g, "");
-    let own = [];
-    try {
-      own = entries(path.join(target, ".gitignore")).map(bare);
-    } catch {} // a folder, say: nothing to compare
+    const own = entries(path.join(target, ".gitignore")).map(bare);
     const missing = entries(files.get(".gitignore")).filter((l) => !own.includes(bare(l)));
     if (missing.length) notes.push(`Your .gitignore doesn't cover what Markline builds. Add:\n${missing.map((l) => `  ${l}`).join("\n")}`);
   }

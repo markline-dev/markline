@@ -25,7 +25,7 @@ const COMMANDS = {
 type Command = keyof typeof COMMANDS;
 
 /** Run `command` in a folder holding `files`, and check every one is as it was. */
-function run(t: { after: (fn: () => void) => void }, command: Command, files: Files, args: string[] = []) {
+function run(t: { after: (fn: () => void) => void }, command: Command, files: Files, args: string[] = [], before?: (dir: string) => void) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "markline-scaffold-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, "my-site");
@@ -34,9 +34,10 @@ function run(t: { after: (fn: () => void) => void }, command: Command, files: Fi
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.writeFileSync(path.join(dir, f), body);
   }
+  before?.(dir);
   const r = COMMANDS[command](dir, args);
   for (const [f, body] of Object.entries(files)) assert.equal(read(dir, f), body, `${f} is unchanged`);
-  return { dir, status: r.status, out: r.stdout + r.stderr };
+  return { dir, status: r.status, out: r.stdout + r.stderr, again: () => COMMANDS[command](dir, args) };
 }
 
 const TEMPLATES = { "no template": [], "help-center": ["--template", "help-center"] };
@@ -120,6 +121,68 @@ for (const command of ["init", "create"] as const) {
     assert.equal(status, 1);
     assert.match(out, /docs isn't a folder.*Nothing was written/);
     assert.deepEqual(all(dir), ["docs"]);
+    if (process.platform === "win32") return;
+    const linked = run(t, command, {}, [], (d) => fs.symlinkSync(path.join(d, "..", "missing"), path.join(d, "api")));
+    assert.equal(linked.status, 1);
+    assert.match(linked.out, /api isn't a folder.*Nothing was written/);
+    assert.deepEqual(fs.readdirSync(linked.dir), ["api"]);
+  });
+
+  const asRoot = process.getuid?.() === 0;
+  test(`${command}: a file it can't write stops it, says what it wrote, and it can run again`, { skip: process.platform === "win32" || asRoot ? "permissions" : false }, (t) => {
+    const { dir, status, out, again } = run(t, command, { "docs/guide.mdx": "mine\n" }, [], (d) => fs.chmodSync(path.join(d, "docs"), 0o555));
+    assert.equal(status, 1, out);
+    assert.match(out, /Couldn't write docs\/\S+ \(EACCES\)\. Written before it stopped: .*Dockerfile/);
+    assert.match(out, /run it again: it adds only what's missing/);
+    assert.doesNotMatch(out, /Kept|Created/, "a failed write isn't something it kept");
+    assert.ok(!has(dir, "markline.json"), "written last, so running it again isn't refused");
+    fs.chmodSync(path.join(dir, "docs"), 0o755);
+    const r = again();
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(has(dir, "markline.json") && has(dir, "docs/index.mdx"));
+    assert.match(r.stdout, /Kept your own files[^]*    Dockerfile\n/, "what the first run wrote is now there, and stays");
+  });
+
+  test(`${command}: markline.json is written last, so a run that stops can be run again`, (t) => {
+    const { dir } = run(t, command, {});
+    const time = (f: string) => fs.statSync(path.join(dir, f), { bigint: true }).mtimeNs;
+    for (const f of all(dir)) assert.ok(time(f) <= time("markline.json"), `${f} after markline.json`);
+  });
+
+  // Where case doesn't count (macOS, Windows), the folder says which name it has.
+  const probe = fs.mkdtempSync(path.join(os.tmpdir(), "markline-case-"));
+  fs.writeFileSync(path.join(probe, "a"), "");
+  const caseBlind = fs.existsSync(path.join(probe, "A"));
+  fs.rmSync(probe, { recursive: true, force: true });
+  test(`${command}: a file kept where case doesn't count is named as it is`, { skip: caseBlind ? false : "case counts here" }, (t) => {
+    const { out } = run(t, command, { dockerfile: "mine\n" });
+    assert.match(out, /Kept your own files[^]*    dockerfile\n/);
+    assert.doesNotMatch(out, /    Dockerfile\n/);
+  });
+
+  test(`${command}: a package.json that isn't JSON is said so, and npm isn't suggested`, (t) => {
+    const { out, status } = run(t, command, { "package.json": "{ not json" });
+    assert.equal(status, 0, out);
+    assert.match(out, /package\.json couldn't be read as JSON, so npm can't use it\. Fix it, then run: npm install @markline\/markline/);
+    assert.match(out, /Next steps:\n(\s+cd .*\n)?\s+npx markline dev\n/);
+    assert.doesNotMatch(out, /Next steps:[^]*npm install/);
+  });
+
+  test(`${command}: a page differing only in case is theirs, named as it is, with the mismatch said`, (t) => {
+    const { dir, out } = run(t, command, { "docs/QuickStart.mdx": "mine\n" });
+    assert.ok(!all(dir).includes("docs/quickstart.mdx"), "no second page beside it where case counts");
+    assert.match(out, /Kept your own files[^]*    docs\/QuickStart\.mdx\n/);
+    assert.match(out, /docs\/QuickStart\.mdx is the page at \/QuickStart, but markline\.json links to \/quickstart\./);
+    assert.doesNotMatch(out, /not in the sidebar/);
+  });
+
+  test(`${command}: a folder with a file's name, a .gitignore folder, and two specs are each said right`, (t) => {
+    const { out } = run(t, command, { "Dockerfile/x": "mine\n", "docs/index.mdx/x": "mine\n", ".gitignore/x": "mine\n", "api/openapi.yaml": "openapi: 3.1.0\n", "api/asyncapi.yaml": "asyncapi: 3.0.0\n" });
+    assert.match(out, /Not added, since a folder of yours has the name: \.gitignore, Dockerfile, docs\/index\.mdx\./);
+    const kept = out.slice(out.indexOf("Kept"), out.indexOf("To finish"));
+    assert.doesNotMatch(kept, /Dockerfile|index\.mdx|gitignore/);
+    assert.match(kept, /    api\/asyncapi\.yaml\n    api\/openapi\.yaml\n/);
+    assert.doesNotMatch(out, /\.gitignore doesn't cover/);
   });
 
   test(`${command}: a link is kept, and what it points at isn't written to`, { skip: process.platform === "win32" }, (t) => {

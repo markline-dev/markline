@@ -182,7 +182,7 @@ const COMMANDS = {
     printKept(result);
     console.log(`  Next steps:`);
     if (rel !== ".") console.log(`    cd ${rel}`);
-    console.log(`    ${result.install}`);
+    if (result.install) console.log(`    ${result.install}`);
     console.log(`    ${result.dev}\n`);
   },
 

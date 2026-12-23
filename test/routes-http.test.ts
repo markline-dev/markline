@@ -16,6 +16,10 @@ before(async () => {
   // .mdx files outside docs/, which no URL may reach.
   fs.writeFileSync(path.join(site.dir, "private.mdx"), "---\ntitle: Private\n---\n\nNOT-A-PAGE\n");
   fs.writeFileSync(path.join(site.dir, "..", "outside.mdx"), "---\ntitle: Outside\n---\n\nNOT-A-PAGE\n");
+  // Pages reached by link only: one beside a listed page, one alone in its folder.
+  fs.writeFileSync(path.join(site.dir, "docs", "guides", "hidden.mdx"), "---\ntitle: Hidden\nunlisted: true\n---\n\nhidden text\n");
+  fs.mkdirSync(path.join(site.dir, "docs", "hush"));
+  fs.writeFileSync(path.join(site.dir, "docs", "hush", "only.mdx"), "---\ntitle: Only\nunlisted: true\n---\n\nonly text\n");
   base = await site.serve("dev", "/api/llms/guides");
 });
 
@@ -33,6 +37,20 @@ test("a section's llms.txt lists its pages", async () => {
   const res = await get("/guides/llms.txt");
   assert.equal(res.status, 200);
   assert.match(await res.text(), /\[Guide\]\(\/guides\/a\)/);
+});
+
+test("a section's llms.txt leaves out unlisted pages, and a section of only those is a 404", async () => {
+  const res = await get("/guides/llms.txt");
+  assert.equal(res.status, 200);
+  assert.doesNotMatch(await res.text(), /Hidden|guides\/hidden/);
+  assert.equal((await get("/hush/llms.txt")).status, 404);
+});
+
+test("an unlisted page opens by its link and asks search engines not to index it", async () => {
+  const res = await get("/guides/hidden");
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /<meta name="robots" content="noindex"\/>/);
+  assert.doesNotMatch(await (await get("/guides/a")).text(), /name="robots"/);
 });
 
 test("unknown URLs are a 404 that isn't cached", async () => {

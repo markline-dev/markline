@@ -6,8 +6,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
 
 ### Added
 - **Pages reached by link only.** `unlisted: true` in a page's frontmatter keeps
-  it out of search, `llms.txt`, `llms-full.txt` and `sitemap.xml`; the page and
-  its `.md` are still built.
+  it out of search, `llms.txt`, each section's `llms.txt`, `llms-full.txt`,
+  `sitemap.xml` and `ai-suggestions.json`, and tells search engines not to
+  index it; the page and its `.md` are still built. A value other than `true`
+  or `false` is a build warning.
 - **WebSocket channels in full in `llms-full.txt`.** Each channel's query
   parameters and headers, and each message's fields and first example, with
   the same hiding as the pages (`api.hideExtensions`, `api.showDeprecated`).

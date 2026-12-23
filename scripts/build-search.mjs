@@ -96,6 +96,9 @@ function docRecords(root, versionId) {
   const docsDir = versionId ? path.join(root, versionId, "docs") : path.join(root, "docs");
   return walk(docsDir).flatMap((file) => {
     const { data, content } = matter(fs.readFileSync(file, "utf8"));
+    if (data.unlisted !== undefined && typeof data.unlisted !== "boolean") {
+      console.warn(`[markline] ${path.relative(root, file)}: unlisted is ${JSON.stringify(data.unlisted)}, not true or false, so the page is still listed.`);
+    }
     if (data.unlisted === true) return [];
     const rel = slugToUrl(docsDir, file); // "/" or "/quickstart"
     const url = versionId ? `/${versionId}${rel === "/" ? "" : rel}` : rel;
@@ -622,7 +625,7 @@ async function writeAiSuggestions(root) {
   }
 
   const { createHash } = await import("node:crypto");
-  const pages = [...docPagesForLlms(root).values()].filter((d) => d.layout !== "landing");
+  const pages = [...docPagesForLlms(root).values()].filter((d) => d.layout !== "landing" && !d.unlisted);
   const out = {};
   let generated = 0, cached = 0, failed = 0;
 

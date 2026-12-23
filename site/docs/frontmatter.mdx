@@ -105,10 +105,14 @@ See [Previous and next links](/configuration#previous-and-next-links).
 ## Visibility
 
 <ParamField path="unlisted" type="boolean">
-  `true` keeps the page out of search, `llms.txt`, `llms-full.txt` and
-  `sitemap.xml`, for a page people reach by a link you give them. The page and
-  its `.md` are still built, and anyone with the link can open them. The
-  sidebar shows only what `navigation` lists, so leave the page out of it too.
+  `true` keeps the page out of search, `llms.txt`, its section's `llms.txt`,
+  `llms-full.txt` and `sitemap.xml`, for a page people reach by a link you give
+  them, and adds `<meta name="robots" content="noindex">` so search engines
+  leave it out too. The page and its `.md` are still built, and anyone with the
+  link can open them. The sidebar shows only what `navigation` lists, so leave
+  the page out of it too. Each version's or language's copy of the page is its
+  own file and needs its own `unlisted: true`. Only `true` and `false` count: the
+  build warns about any other value, such as `"true"` or `yes`.
 </ParamField>
 
 ## Ask AI

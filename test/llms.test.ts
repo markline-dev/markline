@@ -9,7 +9,7 @@ import path from "node:path";
 type Doc = { url: string; title: string; lede?: string; body: string; layout?: string };
 type Llms = {
   pageMarkdown: (d: Pick<Doc, "title" | "lede" | "body">, opts?: { base?: string }) => string;
-  absoluteLinks: (md: string, base?: string, opts?: { mdx?: boolean }) => string;
+  absoluteLinks: (md: string, base?: string, opts?: { mdx?: boolean; label?: string }) => string;
   markdownPath: (url: string) => string;
   pathFromMarkdown: (p: string) => string;
   sectionIds: (docs: Pick<Doc, "url">[]) => string[];
@@ -302,7 +302,7 @@ test("links to the site are made absolute against the site's URL, code is left a
   ].join("\n");
   assert.equal(absoluteLinks(code, base), code);
   // Plain Markdown (a lede, a spec's description): a stray "<" doesn't stop it.
-  assert.equal(absoluteLinks("Under 1 < 2, see [Q](/q).", base, { mdx: false }), "Under 1 < 2, see [Q](https://x.dev/docs/q).");
+  assert.equal(absoluteLinks("Under 1 <2, see [Q](/q).", base, { mdx: false }), "Under 1 <2, see [Q](https://x.dev/docs/q).");
   assert.equal(
     pageMarkdown({ title: "T", lede: "Read [Q](/q) first.", body: "[Q](/q)" }, { base: base + "/" }),
     "# T\n\nRead [Q](https://x.dev/docs/q) first.\n\n[Q](https://x.dev/docs/q)\n",
@@ -323,7 +323,7 @@ test("a build writes llms-full.txt and each page's .md with absolute links: bodi
     write(path.join(site, "api", "asyncapi.json"), {
       asyncapi: "2.6.0",
       info: { title: "t", version: "1" },
-      channels: { "/firehose": { description: "Read [the quickstart](/quickstart) first.", subscribe: { message: { name: "all", payload: { type: "string" } } } } },
+      channels: { "/firehose": { description: "Under 1 <2, read [the quickstart](/quickstart) first.", subscribe: { message: { name: "all", payload: { type: "string" } } } } },
     });
     write(path.join(site, "markline.json"), {
       name: "Links",
@@ -339,7 +339,7 @@ test("a build writes llms-full.txt and each page's .md with absolute links: bodi
     assert.match(full, /Start at \[the quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\)\./);
     assert.match(full, /See \[Quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\)\./);
     assert.match(full, /Back \[home\]\(https:\/\/x\.dev\/docs\/\)\./);
-    assert.match(full, /# WebSocket channels[\s\S]*Read \[the quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\) first\./);
+    assert.match(full, /# WebSocket channels[\s\S]*Under 1 <2, read \[the quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\) first\./);
     assert.match(full, /\[kept\]\(\/kept\)/);
     assert.doesNotMatch(full, /\]\(\/(?!kept)/);
     const page = fs.readFileSync(path.join(cwd, "public", "index.md"), "utf8");

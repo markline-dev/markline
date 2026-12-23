@@ -39,6 +39,9 @@ export function mdxToMarkdown(md) {
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+// Warnings already given, so a source read twice (llms-full.txt, then its .md) warns once.
+const unparsed = new Set();
+
 /** Is `url` a link to a page of the site: "/x", not "//cdn" or "https://…". */
 const siteUrl = (url) => typeof url === "string" && url.startsWith("/") && !url.startsWith("//");
 
@@ -50,9 +53,10 @@ const siteUrl = (url) => typeof url === "string" && url.startsWith("/") && !url.
  * reference definitions (`[a]: /x`), and `href` on a component, whether
  * written `href="/x"`, `href='/x'`, `href={"/x"}` or inside a prop
  * (`items={[{ href: "/x" }]}`). With `{ mdx: false }` it's read as plain
- * Markdown. No `base`, or a source that doesn't parse, no change.
+ * Markdown. No `base`, or a source that doesn't parse, no change; the latter
+ * warns once, naming `label` (a page's path) when given.
  */
-export function absoluteLinks(md, base, { mdx = true } = {}) {
+export function absoluteLinks(md, base, { mdx = true, label } = {}) {
   if (!base) return md;
   const b = String(base).replace(/\/$/, "");
   // Offsets in `md` where `b` goes: just before each link's leading "/".
@@ -104,6 +108,11 @@ export function absoluteLinks(md, base, { mdx = true } = {}) {
   try {
     visit((mdx ? parser : markdownParser).parse(md));
   } catch {
+    const message = `[markline] ${label ?? "A source"} doesn't parse, so its links to the site stay relative.`;
+    if (!unparsed.has(message)) {
+      unparsed.add(message);
+      console.warn(message);
+    }
     return md;
   }
   let out = md;
@@ -115,8 +124,8 @@ export function absoluteLinks(md, base, { mdx = true } = {}) {
  *  links to the site absolute when `opts.base` (the site's URL) is known. */
 export function pageMarkdown(doc, opts = {}) {
   let md = `# ${doc.title}\n\n`;
-  if (doc.lede) md += `${absoluteLinks(doc.lede, opts.base, { mdx: false })}\n\n`;
-  md += absoluteLinks(mdxToMarkdown(doc.body), opts.base);
+  if (doc.lede) md += `${absoluteLinks(doc.lede, opts.base, { mdx: false, label: doc.url && `${doc.url} (lede)` })}\n\n`;
+  md += absoluteLinks(mdxToMarkdown(doc.body), opts.base, { label: doc.url });
   return `${md.trim()}\n`;
 }
 

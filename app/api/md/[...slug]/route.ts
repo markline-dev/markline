@@ -20,7 +20,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   if (!doc || doc.fm.layout === "landing" || introOnly) return new Response("Not found\n", { status: 404 });
   // Links to the site made absolute, as the build's files have them.
   const base = String(loadConfig().seo.metadataBase ?? process.env.MARKLINE_SITE_URL ?? "").replace(/\/$/, "");
-  return new Response(pageMarkdown({ title: doc.fm.title, lede: doc.fm.lede, body: doc.body }, { base }), {
+  return new Response(pageMarkdown({ url: pathname, title: doc.fm.title, lede: doc.fm.lede, body: doc.body }, { base }), {
     headers: { "content-type": "text/markdown; charset=utf-8" },
   });
 }

@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { prepareWorkDir } from "./staging-folder.mjs";
 import { depsDir, linkDeps, nextPackageJson } from "./deps.mjs";
 import { loadSiteEnv } from "./site-env.mjs";
-import { isLocalTemplate, scaffold } from "./scaffold.mjs";
+import { isLocalTemplate, printKept, scaffold } from "./scaffold.mjs";
 import { stagePublic } from "./stage-public.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -176,12 +176,14 @@ const COMMANDS = {
       console.error(`  A markline.json/docs.json already exists in ${target} — refusing to overwrite.`);
       process.exit(1);
     }
-    scaffold(target, { initDir: TEMPLATE_DIR, spec, tplDir });
+    const result = scaffold(target, { initDir: TEMPLATE_DIR, spec, tplDir });
     const rel = path.relative(CONTENT_DIR, target) || ".";
     console.log(`\n  Created a Markline docs project in ${rel}${spec ? ` using the "${spec}" template` : ""}\n`);
+    printKept(result);
     console.log(`  Next steps:`);
     if (rel !== ".") console.log(`    cd ${rel}`);
-    console.log(`    markline dev\n`);
+    if (result.install) console.log(`    ${result.install}`);
+    console.log(`    ${result.dev}\n`);
   },
 
   async dev(args) {

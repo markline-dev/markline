@@ -748,8 +748,9 @@ without that spec, Markline can't tell which hosts the proxy may call. The build
 says so, and calls the browser can make directly still work. Once it's fixed,
 rebuild, or restart `markline dev`, to turn the proxy back on.
 
-<Note>`markline init` adds a sample `api/openapi.json`, and JSON is read first.
-Delete the sample when you add your own YAML spec.</Note>
+<Note>`markline init` doesn't add its sample `api/openapi.json` when `api/`
+already has a spec (YAML included). If you add a YAML spec later, delete the
+sample: JSON is read first.</Note>
 
 ## MDX overlays
 

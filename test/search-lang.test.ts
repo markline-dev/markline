@@ -30,6 +30,14 @@ test("searchLang uses the site's lang", async () => {
   assert.equal(searchLang({ lang: " pt-BR " }), "pt-BR");
 });
 
+test("searchLang lowercases the primary subtag", async () => {
+  // Pagefind only knows lowercase primary subtags: "EN" would get no stemmer.
+  const searchLang = await load();
+  assert.equal(searchLang({ lang: "EN" }), "en");
+  assert.equal(searchLang({ lang: "PT-BR" }), "pt-BR");
+  assert.equal(searchLang({ i18n: { locales: [locale("ZH"), locale("en")] } }), "zh");
+});
+
 test("searchLang uses a single locale when lang is unset", async () => {
   const searchLang = await load();
   assert.equal(searchLang({ i18n: { locales: [locale("fr")] } }), "fr");
@@ -56,6 +64,7 @@ test("searchLang matches the pages' <html lang>", async () => {
     {},
     { lang: "es" },
     { lang: "pt-BR" },
+    { lang: "EN" },
     { i18n: { locales: one } },
     { i18n: { locales: two } },
     { lang: "es-MX", i18n: { locales: one } },
@@ -65,7 +74,8 @@ test("searchLang matches the pages' <html lang>", async () => {
     { lang: "ja", versions },
   ];
   for (const config of configs) {
-    assert.equal(searchLang(config), htmlLang(config), JSON.stringify(config));
+    // Case-insensitive: the index lowercases the primary subtag ("EN" -> "en").
+    assert.equal(searchLang(config).toLowerCase(), htmlLang(config).toLowerCase(), JSON.stringify(config));
   }
 });
 

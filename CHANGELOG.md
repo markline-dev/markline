@@ -210,6 +210,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
+- **`<Video>` in an API reference section** is sized like it is in the docs:
+  a full-width 16:9 frame with rounded corners and its caption below. It was
+  a 300x150 iframe with an inset border, indented by the `<figure>`'s default
+  margins.
 - **`markline init` and `npm create @markline` never touch your files.** In a
   folder without a `markline.json` they copied the starter over whatever was
   there (`docs/index.mdx`, `api/openapi.json`, `package.json`, `Dockerfile`, …),

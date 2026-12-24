@@ -94,8 +94,12 @@ function slugToUrl(root, file) {
 
 function docRecords(root, versionId) {
   const docsDir = versionId ? path.join(root, versionId, "docs") : path.join(root, "docs");
-  return walk(docsDir).map((file) => {
+  return walk(docsDir).flatMap((file) => {
     const { data, content } = matter(fs.readFileSync(file, "utf8"));
+    if (data.unlisted !== undefined && typeof data.unlisted !== "boolean") {
+      console.warn(`[markline] ${path.relative(root, file)}: unlisted is ${JSON.stringify(data.unlisted)}, not true or false, so the page is still listed.`);
+    }
+    if (data.unlisted === true) return [];
     const rel = slugToUrl(docsDir, file); // "/" or "/quickstart"
     const url = versionId ? `/${versionId}${rel === "/" ? "" : rel}` : rel;
     const title = String(data.title ?? url);
@@ -295,6 +299,7 @@ function docPagesForLlms(root, versionId) {
       lede: data.lede ? String(data.lede).trim() : "",
       body: mdxToMarkdown(content),
       layout: data.layout ?? "doc",
+      unlisted: data.unlisted === true,
     });
   }
   return map;
@@ -332,7 +337,10 @@ function writeLlms(root) {
   const base = String(cfg.seo?.metadataBase ?? process.env.MARKLINE_SITE_URL ?? "").replace(/\/$/, "");
   const abs = (u) => (base ? base + pathHref(u) : pathHref(u));
 
-  const docMap = docPagesForLlms(root);
+  // Pages marked `unlisted: true` are reached by link only: they get their own
+  // .md (writeMarkdownFiles) but no entry in llms.txt, llms-full or the sitemap.
+  const allDocs = docPagesForLlms(root);
+  const docMap = new Map([...allDocs].filter(([, d]) => !d.unlisted));
   const out = generatedFiles(name);
 
   // Order docs by the nav groups of every content tab (an OpenAPI tab has no
@@ -355,12 +363,12 @@ function writeLlms(root) {
       const flatten = (items) => (items ?? []).flatMap((p) => [...(safeHref(p.href) ? [p] : []), ...flatten(p.pages)]);
       for (const p of flatten(g.pages)) {
         const href = hrefAsPath(p.href).replace(/(^|\/)index$/, "") || "/"; // as lib/config.ts does
-        const d = docMap.get(href);
+        const d = allDocs.get(href);
         used.add(href);
         if (!d && href.startsWith("/") && !isBuiltRoute(root, href)) {
           console.warn(`[markline] navigation links to ${href}, which isn't a page.`);
         }
-        if (d && d.layout === "landing") continue;
+        if (d && (d.layout === "landing" || d.unlisted)) continue;
         pages.push({ title: p.label ?? d?.title ?? href, url: href, lede: d?.lede ?? "" });
       }
       if (pages.length) sections.push({ group: qualify ? `${tab.label} · ${g.group}` : g.group, pages });
@@ -530,7 +538,8 @@ function writeMarkdownFiles(root, cfg, opts, sectionList, out) {
     if (d.url === "/changelog" && changelogEntries(root).length) continue;
     out.write(markdownPath(d.url).slice(1), pageMarkdown(d));
   }
-  for (const id of sectionList) out.write(`${id}/llms.txt`, sectionIndex(cfg, docs, id, opts));
+  const listed = docs.filter((d) => !d.unlisted);
+  for (const id of sectionList) out.write(`${id}/llms.txt`, sectionIndex(cfg, listed, id, opts));
 
   const written = out.written.slice(before);
   const pages = written.filter((f) => f.endsWith(".md")).length;
@@ -616,7 +625,7 @@ async function writeAiSuggestions(root) {
   }
 
   const { createHash } = await import("node:crypto");
-  const pages = [...docPagesForLlms(root).values()].filter((d) => d.layout !== "landing");
+  const pages = [...docPagesForLlms(root).values()].filter((d) => d.layout !== "landing" && !d.unlisted);
   const out = {};
   let generated = 0, cached = 0, failed = 0;
 

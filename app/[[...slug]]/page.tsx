@@ -94,6 +94,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug?: st
     alternates: { canonical: pathname },
     openGraph: { ...siteOpenGraph(config), title, description, url: pathname, type: "article" },
     twitter: { ...siteTwitter(config), title, description },
+    // Reached by link only: out of the site's lists, and out of search engines.
+    ...(doc.fm.unlisted ? { robots: { index: false } } : {}),
   };
 }
 

@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 function sectionDocs() {
   return listDocs()
-    .filter((d) => !d.variant)
+    .filter((d) => !d.variant && !d.fm.unlisted)
     .map((d) => ({ url: d.pathname, title: d.fm.title, lede: d.fm.lede, body: d.body, layout: d.fm.layout }));
 }
 

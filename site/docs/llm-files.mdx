@@ -24,6 +24,9 @@ Every site gets these, with no setting to turn on and no `ai` block needed.
 | `/<page>.md` | One page's Markdown: its title, lede and body, e.g. `/quickstart.md`. The home page is `/index.md` |
 | `/<folder>/llms.txt` | An index of the pages under one top-level folder, e.g. `/guides/llms.txt` |
 
+Pages with [`unlisted: true`](/frontmatter#visibility) are left out of
+`llms.txt`, `llms-full.txt` and the folder indexes.
+
 `llms.txt` tells readers about the `.md` and folder files, so an agent given
 the index can find the rest.
 

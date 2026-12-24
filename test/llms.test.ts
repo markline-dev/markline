@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +8,8 @@ import path from "node:path";
 
 type Doc = { url: string; title: string; lede?: string; body: string; layout?: string };
 type Llms = {
-  pageMarkdown: (d: Pick<Doc, "title" | "lede" | "body">) => string;
+  pageMarkdown: (d: Pick<Doc, "title" | "lede" | "body">, opts?: { base?: string }) => string;
+  absoluteLinks: (md: string, base?: string, opts?: { mdx?: boolean; label?: string }) => string;
   markdownPath: (url: string) => string;
   pathFromMarkdown: (p: string) => string;
   sectionIds: (docs: Pick<Doc, "url">[]) => string[];
@@ -247,3 +249,104 @@ test("the manifest replaces what's at its path, and removal never throws", async
   }
 });
 
+test("links to the site are made absolute against the site's URL, code is left alone", async () => {
+  const { absoluteLinks, pageMarkdown } = await load();
+  const base = "https://x.dev/docs";
+  const md = [
+    "See [Quickstart](/quickstart), ![shot](/shot.png) and [the guide][q].",
+    "Elsewhere: [a](https://y.dev/a), [b](//cdn.y/b), [c](#c).",
+    "",
+    "[q]: /quickstart",
+    "",
+    '<a href="/login">Login</a> <a href=\'/billing\'>Billing</a> <a href={"/keys"}>Keys</a>',
+    "",
+    '<ApiRefs items={[{ href: "/send", title: "/not-a-link" }]} />',
+  ].join("\n");
+  assert.equal(
+    absoluteLinks(md, base),
+    [
+      "See [Quickstart](https://x.dev/docs/quickstart), ![shot](https://x.dev/docs/shot.png) and [the guide][q].",
+      "Elsewhere: [a](https://y.dev/a), [b](//cdn.y/b), [c](#c).",
+      "",
+      "[q]: https://x.dev/docs/quickstart",
+      "",
+      '<a href="https://x.dev/docs/login">Login</a> <a href=\'https://x.dev/docs/billing\'>Billing</a> <a href={"https://x.dev/docs/keys"}>Keys</a>',
+      "",
+      '<ApiRefs items={[{ href: "https://x.dev/docs/send", title: "/not-a-link" }]} />',
+    ].join("\n"),
+  );
+  assert.equal(absoluteLinks(md, ""), md);
+  // Code, wherever it sits: a fence in a list or a component, a fence that
+  // holds a shorter one, inline code in double backticks.
+  const code = [
+    "- Step",
+    "",
+    "  ```md",
+    "  [a](/a)",
+    "  ```",
+    "",
+    "<Step>",
+    "  ```md",
+    "  [b](/b)",
+    "  ```",
+    "</Step>",
+    "",
+    "````md",
+    "```",
+    "[c](/c)",
+    "```",
+    "[d](/d)",
+    "````",
+    "",
+    "Inline `` `[e](/e)` `` stays.",
+  ].join("\n");
+  assert.equal(absoluteLinks(code, base), code);
+  // Plain Markdown (a lede, a spec's description): a stray "<" doesn't stop it.
+  assert.equal(absoluteLinks("Under 1 <2, see [Q](/q).", base, { mdx: false }), "Under 1 <2, see [Q](https://x.dev/docs/q).");
+  assert.equal(
+    pageMarkdown({ title: "T", lede: "Read [Q](/q) first.", body: "[Q](/q)" }, { base: base + "/" }),
+    "# T\n\nRead [Q](https://x.dev/docs/q) first.\n\n[Q](https://x.dev/docs/q)\n",
+  );
+  assert.equal(pageMarkdown({ title: "T", body: "[Q](/q)" }), "# T\n\n[Q](/q)\n");
+});
+
+test("a build writes llms-full.txt and each page's .md with absolute links: bodies, ledes and WebSocket channels", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "markline-llms-links-")));
+  try {
+    const site = path.join(root, "site");
+    const write = (file: string, data: unknown) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, typeof data === "string" ? data : JSON.stringify(data));
+    };
+    write(path.join(site, "docs", "index.mdx"), "---\ntitle: Home\nlede: Start at [the quickstart](/quickstart).\n---\n\nSee [Quickstart](/quickstart).\n\n```md\n[kept](/kept)\n```\n");
+    write(path.join(site, "docs", "quickstart.mdx"), "---\ntitle: Quickstart\n---\n\nBack [home](/).\n");
+    write(path.join(site, "api", "asyncapi.json"), {
+      asyncapi: "2.6.0",
+      info: { title: "t", version: "1" },
+      channels: { "/firehose": { description: "Under 1 <2, read [the quickstart](/quickstart) first.", subscribe: { message: { name: "all", payload: { type: "string" } } } } },
+    });
+    write(path.join(site, "markline.json"), {
+      name: "Links",
+      seo: { metadataBase: "https://x.dev/docs/" },
+      navigation: { tabs: [{ id: "docs", label: "Docs", groups: [{ group: "Start", pages: [{ href: "/" }, { href: "/quickstart" }] }] }] },
+    });
+    const cwd = path.join(root, "build");
+    fs.mkdirSync(path.join(cwd, "public"), { recursive: true });
+    const script = path.join(import.meta.dirname, "..", "scripts", "build-search.mjs");
+    const r = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: { ...process.env, MARKLINE_CONTENT: site, MARKLINE_SITE_URL: "", NODE_TEST_CONTEXT: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    const full = fs.readFileSync(path.join(cwd, "public", "llms-full.txt"), "utf8");
+    assert.match(full, /Start at \[the quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\)\./);
+    assert.match(full, /See \[Quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\)\./);
+    assert.match(full, /Back \[home\]\(https:\/\/x\.dev\/docs\/\)\./);
+    assert.match(full, /# WebSocket channels[\s\S]*Under 1 <2, read \[the quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\) first\./);
+    assert.match(full, /\[kept\]\(\/kept\)/);
+    assert.doesNotMatch(full, /\]\(\/(?!kept)/);
+    const page = fs.readFileSync(path.join(cwd, "public", "index.md"), "utf8");
+    assert.match(page, /Start at \[the quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\)\./);
+    assert.match(page, /See \[Quickstart\]\(https:\/\/x\.dev\/docs\/quickstart\)\./);
+    assert.match(page, /\[kept\]\(\/kept\)/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

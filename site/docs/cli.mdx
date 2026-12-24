@@ -54,7 +54,7 @@ usual order). Only a site's own settings are taken from them:
 | Variable | What it sets |
 | --- | --- |
 | `MARKLINE_AI_KEY` | The provider key for [Ask AI](/ai) in `proxy` mode, and for `ai.suggestions` at build time |
-| `MARKLINE_SITE_URL` | The site's URL, used when `seo.metadataBase` isn't set: for `sitemap.xml`, links in `llms.txt` and the changelog's RSS feed. Page metadata still needs `seo.metadataBase` |
+| `MARKLINE_SITE_URL` | The site's URL, used when `seo.metadataBase` isn't set: for `sitemap.xml`, links in `llms.txt`, `llms-full.txt` and pages' `.md`, and the changelog's RSS feed. Under a base path, include it in the URL. Page metadata still needs `seo.metadataBase` |
 | `MARKLINE_BASE_PATH` | A path prefix for [sub-path hosting](/deployment#sub-path-hosting), e.g. `/docs` |
 | `NEXT_PUBLIC_*` | Values built into the browser bundle, as in any Next app |
 

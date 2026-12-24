@@ -27,8 +27,13 @@ Every site gets these, with no setting to turn on and no `ai` block needed.
 `llms.txt` tells readers about the `.md` and folder files, so an agent given
 the index can find the rest.
 
-Links in `llms.txt` are absolute when [`seo.metadataBase`](/configuration#seo)
-or `MARKLINE_SITE_URL` is set, and paths otherwise.
+Links to the site are absolute when [`seo.metadataBase`](/configuration#seo)
+or `MARKLINE_SITE_URL` is set, and paths otherwise: in `llms.txt`, and in
+`llms-full.txt` and each page's `.md`, where a link written as a path
+(`[Quickstart](/quickstart)`, `href="/quickstart"`) gets the site's URL in
+front. Code is left as written. Under a
+[base path](/deployment#sub-path-hosting), the site's URL has to include it
+(`https://acme.github.io/my-repo`) for these links to work.
 
 Readers can also copy a page's Markdown from the page itself, with its
 [page actions](#page-actions).

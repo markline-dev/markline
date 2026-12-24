@@ -210,6 +210,15 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
+- **`llms-full.txt` and each page's `.md` link to the site with absolute URLs.**
+  A link to another page (`[Quickstart](/quickstart)`) was copied as written,
+  so read out of context, or under a base path, it led nowhere. With
+  `seo.metadataBase` (or `MARKLINE_SITE_URL`) set, it now points at the page's
+  full URL: links, images, reference definitions (`[q]: /quickstart`) and
+  `href` on a component (`href='/x'`, `href={"/x"}`, or inside a prop such as
+  `items={[{ href: "/x" }]}`), in the page's body and lede and in the WebSocket
+  channels' section. Code is left as written, wherever it sits. Under a base
+  path, the site URL has to include it.
 - **`markline init` and `npm create @markline` never touch your files.** In a
   folder without a `markline.json` they copied the starter over whatever was
   there (`docs/index.mdx`, `api/openapi.json`, `package.json`, `Dockerfile`, …),

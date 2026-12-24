@@ -12,6 +12,9 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 const parser = unified().use(remarkParse).use(remarkMdx);
+// Text that is Markdown but not MDX (a lede, a spec's description), where a
+// stray "<" or "{" is prose.
+const markdownParser = unified().use(remarkParse);
 
 /** MDX body → portable Markdown: drop the import/export blocks and comments,
  *  as the page itself does, and collapse blank runs. It's parsed, since neither
@@ -36,11 +39,93 @@ export function mdxToMarkdown(md) {
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** A page as one Markdown document: its title, lede, then its body. */
-export function pageMarkdown(doc) {
+// Warnings already given, so a source read twice (llms-full.txt, then its .md) warns once.
+const unparsed = new Set();
+
+/** Is `url` a link to a page of the site: "/x", not "//cdn" or "https://…". */
+const siteUrl = (url) => typeof url === "string" && url.startsWith("/") && !url.startsWith("//");
+
+/**
+ * Links to pages of the site made absolute against `base`, the site's URL:
+ * read out of context by an agent, or under a base path, a site-relative link
+ * leads nowhere. It's parsed, as mdxToMarkdown is, so code (fenced, indented,
+ * inline, at any depth) is left as written: links (`[a](/x)`), images,
+ * reference definitions (`[a]: /x`), and `href` on a component, whether
+ * written `href="/x"`, `href='/x'`, `href={"/x"}` or inside a prop
+ * (`items={[{ href: "/x" }]}`). With `{ mdx: false }` it's read as plain
+ * Markdown. No `base`, or a source that doesn't parse, no change; the latter
+ * warns once, naming `label` (a page's path) when given.
+ */
+export function absoluteLinks(md, base, { mdx = true, label } = {}) {
+  if (!base) return md;
+  const b = String(base).replace(/\/$/, "");
+  // Offsets in `md` where `b` goes: just before each link's leading "/".
+  const at = [];
+  // In Markdown the destination follows "](" (or "]:" in a definition), maybe
+  // after spaces and a "<"; it's searched from `from` so link text can't match.
+  const destination = (from, end, marker) => {
+    let i = md.indexOf(marker, from);
+    if (i < 0 || i >= end) return;
+    i += marker.length;
+    while (/\s/.test(md[i]) && i < end) i++;
+    if (md[i] === "<") i++;
+    if (md[i] === "/") at.push(i);
+  };
+  // An `href` inside an expression's program: a prop's object or nested JSX.
+  const program = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(program);
+    const key = node.type === "Property" ? node.key : node.type === "JSXAttribute" ? node.name : null;
+    if (key && (key.name ?? key.value) === "href") stringStart(node.value);
+    for (const [k, v] of Object.entries(node)) if (k !== "loc" && k !== "range" && v && typeof v === "object") program(v);
+  };
+  const stringStart = (v) => {
+    if (v?.type === "JSXExpressionContainer") v = v.expression;
+    if (v?.type === "Literal" && siteUrl(v.value)) at.push(v.start + 1);
+    if (v?.type === "TemplateLiteral" && !v.expressions.length && siteUrl(v.quasis[0].value.cooked)) at.push(v.quasis[0].start);
+  };
+  const visit = (node) => {
+    const { start, end } = node.position ?? {};
+    if ((node.type === "link" || node.type === "image") && siteUrl(node.url)) {
+      destination(node.children?.length ? node.children.at(-1).position.end.offset : start.offset, end.offset, "](");
+    } else if (node.type === "definition" && siteUrl(node.url)) {
+      destination(start.offset, end.offset, "]:");
+    } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
+      for (const a of node.attributes) {
+        if (a.type !== "mdxJsxAttribute") continue;
+        if (typeof a.value === "string") {
+          // href="/x" or href='/x': the value starts after "=" and its quote.
+          const eq = md.indexOf("=", a.position.start.offset);
+          if (a.name === "href" && siteUrl(a.value)) at.push(md.slice(eq + 1).search(/\S/) + eq + 2);
+        } else if (a.value?.data?.estree) {
+          if (a.name === "href") stringStart(a.value.data.estree.body[0]?.expression);
+          else program(a.value.data.estree);
+        }
+      }
+    }
+    (node.children ?? []).forEach(visit);
+  };
+  try {
+    visit((mdx ? parser : markdownParser).parse(md));
+  } catch {
+    const message = `[markline] ${label ?? "A source"} doesn't parse, so its links to the site stay relative.`;
+    if (!unparsed.has(message)) {
+      unparsed.add(message);
+      console.warn(message);
+    }
+    return md;
+  }
+  let out = md;
+  for (const i of [...new Set(at)].sort((x, y) => y - x)) out = out.slice(0, i) + b + out.slice(i);
+  return out;
+}
+
+/** A page as one Markdown document: its title, lede, then its body, with
+ *  links to the site absolute when `opts.base` (the site's URL) is known. */
+export function pageMarkdown(doc, opts = {}) {
   let md = `# ${doc.title}\n\n`;
-  if (doc.lede) md += `${doc.lede}\n\n`;
-  md += mdxToMarkdown(doc.body);
+  if (doc.lede) md += `${absoluteLinks(doc.lede, opts.base, { mdx: false, label: doc.url && `${doc.url} (lede)` })}\n\n`;
+  md += absoluteLinks(mdxToMarkdown(doc.body), opts.base, { label: doc.url });
   return `${md.trim()}\n`;
 }
 

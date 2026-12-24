@@ -118,6 +118,14 @@ All notable changes to `@markline/markline` and `@markline/create`.
   `"200"` now counts as a repeated key.
 
 ### Changed
+- **Search matches word forms in the site's language.** The search index is
+  built in the pages' `<html lang>` instead of always English, so on a Spanish
+  site «enviar» also finds «envío» and «enviando». That's `lang` in
+  markline.json, else the first locale's id, else `en`; with the language
+  switcher (several locales and no `versions`) `lang` is ignored and the first
+  locale's id is used. The whole site gets one search language, so other
+  locales' pages are indexed in it too. Sites without `lang` or locales are
+  unchanged.
 - **AsyncAPI channels go to their declared tag's page.** A tag the AsyncAPI
   document declares (`tags`, or `info.tags` in 3.0) now gets a page, with its
   description, for the channels that carry it; before, the declaration was

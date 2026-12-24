@@ -504,9 +504,10 @@ export type MarklineConfig = {
   name: string;
   /**
    * The site's language, as a language code ("es", "pt-BR"): the pages'
-   * `<html lang>`. Defaults to the first locale's id, or "en". Ignored when
-   * the language switcher runs (several locales and no versions): each page
-   * then takes its locale's id.
+   * `<html lang>`, and the language the search index is built in. Defaults to
+   * the first locale's id, or "en". Ignored when the language switcher runs
+   * (several locales and no versions): each page then takes its locale's id,
+   * and search uses the first locale's.
    */
   lang?: string;
   layout: LayoutConfig;

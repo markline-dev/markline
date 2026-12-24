@@ -286,7 +286,7 @@
 .docs-shell .docs-bc--chevron .sep { color: var(--ink-4); }
 .docs-shell .docs-bc--chevron .cur { color: var(--ink); }
 .docs-shell .docs-h1 { font-size: 40px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.04; margin: 16px 0 0; color: var(--ink); }
-.docs-shell .docs-lead { font-size: 17.5px; color: var(--ink-2); margin-top: 14px; line-height: 1.55; max-width: 62ch; text-wrap: pretty; }
+.docs-shell .docs-lead { font-size: 17.5px; color: var(--ink-2); margin-top: 14px; line-height: 1.55; max-width: 62ch; text-wrap: pretty; overflow-wrap: break-word; }
 .docs-shell .docs-meta { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
 .docs-shell .docs-meta .chip {
   font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
@@ -408,6 +408,7 @@
 :is(.docs-shell, .api-op-main, .ml-landing) .docs-prose :not(pre) > code {
   font-family: var(--mono); font-size: 0.86em; background: var(--panel-hi);
   border: 1px solid var(--line); border-radius: 5px; padding: 1.5px 5px; color: var(--accent-ink);
+  overflow-wrap: break-word;
 }
 
 /* Markdown on landing pages: remarkLandingProse wraps each run of plain
@@ -541,7 +542,7 @@
 /* tabs (authoring) */
 :is(.docs-shell, .ml-landing, .api-op-main) .tabs-bar {
   display: flex; gap: 2px; border: 1px solid var(--line); border-radius: 9px; padding: 3px;
-  width: max-content; margin-top: 18px; background: var(--panel-2); flex-wrap: wrap;
+  width: max-content; max-width: 100%; box-sizing: border-box; margin-top: 18px; background: var(--panel-2); flex-wrap: wrap;
 }
 :is(.docs-shell, .ml-landing, .api-op-main) .tabs-bar button {
   font-family: var(--mono); font-size: 12.5px; color: var(--ink-3); padding: 6px 13px;

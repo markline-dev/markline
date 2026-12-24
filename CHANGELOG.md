@@ -355,6 +355,10 @@ All notable changes to `@markline/markline` and `@markline/create`.
   operation's now replaces the path's, on the page and in samples, Try it and
   the Markdown. A query or header parameter the operation hides stays hidden
   there, though the path declares it too.
+- **Breadcrumbs under a base path.** With `MARKLINE_BASE_PATH`, the
+  breadcrumbs of guide pages and per-operation API pages linked outside the
+  site (`/quickstart` instead of `/repo/quickstart`). They're `next/link`
+  links now, which add the base path.
 
 ## 0.1.8
 

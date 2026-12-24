@@ -108,6 +108,8 @@ export type NavParent = {
   active: boolean;
   expanded: boolean;
   children: NavTreeNode[];
+  /** When the group is itself the active tag: its own operations, as on a resource. */
+  ops?: NavOp[];
 };
 export type NavTreeNode = NavResource | NavParent;
 
@@ -413,6 +415,62 @@ function navContainsActive(n: NavTreeNode): boolean {
   return n.kind === "resource" ? n.active : n.active || n.children.some(navContainsActive);
 }
 
+/**
+ * The sidebar's sections: a nested tree derived from slash-separated tags. Each
+ * leaf tag stays a routable resource; shared prefixes become nav-only accordion
+ * groups. The active leaf carries `activeOps`; so does an active group (a prefix
+ * that is also a tag) when `groupOps` is set, as the tag page lists a group's
+ * own operations in the page instead.
+ */
+function buildNavSections(doc: OpenAPIDoc, activeTag: OpenAPITag | undefined, activeOps: NavOp[], groupOps = false): NavSection[] {
+  const activeSlug = activeTag ? tagSlug(activeTag.name) : "";
+  const labels = doc.tagLabels;
+  const toNav = (node: TagTreeNode): NavTreeNode => {
+    if (node.type === "leaf") {
+      const active = !!node.tag && tagSlug(node.tag) === activeSlug;
+      return { kind: "resource", name: node.name, slug: node.slug, active, ops: active ? activeOps : [] };
+    }
+    const children = node.children.map(toNav);
+    const selfActive = !!node.tag && tagSlug(node.tag) === activeSlug;
+    return {
+      kind: "group",
+      name: node.name,
+      slug: node.slug,
+      tag: node.tag,
+      active: selfActive,
+      expanded: selfActive || children.some(navContainsActive),
+      children,
+      ...(selfActive && groupOps ? { ops: activeOps } : {}),
+    };
+  };
+  // Each section's pages as their own tree, under its caption; the pages in no
+  // section follow, uncaptioned. Without sections it's the one uncaptioned tree.
+  const docSections = doc.sections ?? [];
+  const inSection = new Set(docSections.flatMap((s) => s.tags));
+  return [
+    ...docSections.map((s) => ({ title: s.title, nav: buildTagTree(s.tags, labels).map(toNav) })),
+    { title: null, nav: buildTagTree(doc.tags.map((t) => t.name).filter((n) => !inSection.has(n)), labels).map(toNav) },
+  ].filter((s) => s.nav.length);
+}
+
+/**
+ * The sidebar alone, for a per-operation page: the tree with `tag`'s operations
+ * listed under it (each links to its own page). Builds none of the tag page's
+ * views (code samples, playground specs, search entries).
+ */
+export function buildApiNav(doc: OpenAPIDoc, tag: string): NavSection[] {
+  const activeTag = doc.tags.find((t) => tagSlug(t.name) === tagSlug(tag));
+  const ops: NavOp[] = (activeTag?.operations ?? []).map((op) => ({
+    id: op.operationId,
+    verb: VERB[op.method] ?? op.method.toUpperCase(),
+    name: op.summary ?? op.operationId,
+    opId: op.operationId,
+    deprecated: op.deprecated,
+    streaming: op.streaming,
+  }));
+  return buildNavSections(doc, activeTag, ops, true);
+}
+
 export function buildApiRefView(doc: OpenAPIDoc, root: unknown, activeSlug?: string, variantId?: string): ApiRefView {
   const activeTag =
     doc.tags.find((t) => tagSlug(t.name) === activeSlug) ?? doc.tags[0];
@@ -428,10 +486,6 @@ export function buildApiRefView(doc: OpenAPIDoc, root: unknown, activeSlug?: str
   const langs = api.codeSamples ?? ["curl", "node", "python", "go"];
   const interactive = playgroundMode(api) !== "off";
 
-  // Nested sidebar derived from slash-separated tags. Each leaf tag stays a
-  // routable resource; shared prefixes become nav-only accordion groups. Only
-  // the active leaf carries its in-page operation jumps.
-  const activeSlug2 = activeTag ? tagSlug(activeTag.name) : "";
   const labels = doc.tagLabels;
   const activeParsed = activeTag ? parseOpenApiTag(activeTag.name, labels) : undefined;
   // Full event catalog for the active resource (tag events + matching root
@@ -456,31 +510,7 @@ export function buildApiRefView(doc: OpenAPIDoc, root: unknown, activeSlug?: str
       ]
     : [];
 
-  const toNav = (node: TagTreeNode): NavTreeNode => {
-    if (node.type === "leaf") {
-      const active = !!node.tag && tagSlug(node.tag) === activeSlug2;
-      return { kind: "resource", name: node.name, slug: node.slug, active, ops: active ? activeOps : [] };
-    }
-    const children = node.children.map(toNav);
-    const selfActive = !!node.tag && tagSlug(node.tag) === activeSlug2;
-    return {
-      kind: "group",
-      name: node.name,
-      slug: node.slug,
-      tag: node.tag,
-      active: selfActive,
-      expanded: selfActive || children.some(navContainsActive),
-      children,
-    };
-  };
-  // Each section's pages as their own tree, under its caption; the pages in no
-  // section follow, uncaptioned. Without sections it's the one uncaptioned tree.
-  const docSections = doc.sections ?? [];
-  const inSection = new Set(docSections.flatMap((s) => s.tags));
-  const navSections: NavSection[] = [
-    ...docSections.map((s) => ({ title: s.title, nav: buildTagTree(s.tags, labels).map(toNav) })),
-    { title: null, nav: buildTagTree(doc.tags.map((t) => t.name).filter((n) => !inSection.has(n)), labels).map(toNav) },
-  ].filter((s) => s.nav.length);
+  const navSections = buildNavSections(doc, activeTag, activeOps);
   const nav: NavTreeNode[] = navSections.flatMap((s) => s.nav);
 
   const objSchema = activeTag ? pickObjectSchema(activeTag.operations, root) : undefined;

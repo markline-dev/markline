@@ -10,6 +10,8 @@ import { SchemaTable, ParamRow } from "./schema-table";
 import { mdToHtml } from "@/lib/md-desc";
 import { describeMediaType, isJsonMediaType } from "@/lib/openapi-media";
 import { RequestPanel, ResponsePanel } from "./code-panel";
+import { OpNav } from "./op-nav";
+import type { NavSection } from "@/lib/apiref-view";
 import {
   PlaygroundProvider, RequestConsole, ParamInput, AuthInput, BodyEditor, FileInput,
 } from "./playground";
@@ -23,6 +25,7 @@ export function ApiOperationPage({
   crumbs,
   extendedContent,
   base = "/api-reference",
+  navSections,
 }: {
   op: OpenAPIOperation;
   doc: OpenAPIDoc;
@@ -32,6 +35,9 @@ export function ApiOperationPage({
   extendedContent?: React.ReactNode;
   /** Route base for the explorer's endpoint switcher ("/api-reference[/<id>]"). */
   base?: string;
+  /** The API sidebar's sections (as the tag page builds them). When given, the
+   *  page shows the sidebar, so deep links keep the menu. */
+  navSections?: NavSection[];
 }) {
   const resolved = (schema?: JSONSchema) => (schema ? resolveSchema(schema, root) : undefined);
   const reqSchema = op.requestBody?.schema ? resolveSchema(op.requestBody.schema, root) : undefined;
@@ -53,7 +59,13 @@ export function ApiOperationPage({
           : "",
   }));
 
+  const sideNav = navSections && navSections.some((sec) => sec.nav.length > 0) && (
+    <OpNav sections={navSections} base={base} currentOpId={op.operationId} />
+  );
+
   const page = (
+   <div className={sideNav ? "api-op-cols" : undefined}>
+    {sideNav}
     <div className="api-op-shell">
       <main className="api-op-main">
         {crumbs.length > 0 && (
@@ -228,6 +240,7 @@ export function ApiOperationPage({
         {responseTabs.some((t) => t.body.trim() !== "") && <ResponsePanel tabs={responseTabs} />}
       </aside>
     </div>
+   </div>
   );
 
   return playgroundSpec ? <PlaygroundProvider spec={playgroundSpec}>{page}</PlaygroundProvider> : page;

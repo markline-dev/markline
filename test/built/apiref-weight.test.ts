@@ -86,14 +86,18 @@ const spec = {
   info: { title: "Weight", version: "1" },
   servers: [{ url: "https://api.example.com" }],
   // An event on the others page: a channel titled like it is numbered past its id.
-  tags: [{ name: "things" }, { name: "others", "x-events": { status: { summary: "Status changed." } } }],
+  // "tools" is a tag and also the group of "tools/fx".
+  tags: [{ name: "things" }, { name: "others", "x-events": { status: { summary: "Status changed." } } }, { name: "tools" }, { name: "tools/fx" }],
   components: { schemas: { Secret: { type: "object", "x-internal": true, properties: { secretinner: { type: "string" } } } } },
   paths: Object.fromEntries([
     ...Array.from({ length: THINGS }, (_, i) => [`/things/${i}`, { post: op(i, "things") }]),
     ...Array.from({ length: 3 }, (_, i) => [i === 1 ? "/others/{otherId}" : `/others/${i}`, { post: op(i, "others") }]),
+    ["/tools/0", { post: { operationId: "toolsOp0", summary: "tools operation 0", tags: ["tools"], responses: { "200": { description: "OK" } } } }],
+    ["/tools/1", { post: { operationId: "toolsOp1", summary: "tools operation 1", tags: ["tools"], responses: { "200": { description: "OK" } } } }],
+    ["/tools/fx/0", { post: { operationId: "fxOp0", summary: "fx operation 0", tags: ["tools/fx"], responses: { "200": { description: "OK" } } } }],
   ]),
 };
-const OPERATIONS = THINGS + 3;
+const OPERATIONS = THINGS + 3 + 3;
 
 /** Channels for the default version only: one by path, one by tag, one with nowhere to go,
  *  one hidden (x-internal), a hidden field, and a deprecated message. */
@@ -212,7 +216,12 @@ function site(dir: string, apiMatch: string[], versioned = false, single = false
       ...(versioned
         ? { versions: [{ id: "v2", label: "2.0 (latest)" }, { id: "v1", label: "1.0" }, { id: "v3", label: "3.0 realtime only" }, { id: "v4", label: "4.0 nothing to show" }, { id: "v0", label: "0.9 docs only" }] }
         : single
-          ? { versions: [{ id: "only", label: "The only one" }], api: { sections: [{ title: "Elsewhere", tags: ["others", "WebSockets"] }] } }
+          ? {
+              versions: [{ id: "only", label: "The only one" }],
+              api: { sections: [{ title: "Elsewhere", tags: ["others", "WebSockets"] }] },
+              // Header search, so an operation's page can be checked for it.
+              layout: { search: "header" },
+            }
           : {}),
       navigation: {
         tabs: [
@@ -639,4 +648,50 @@ test("a very long example shows its first 1,000 lines, once, and the rest is a S
   const markup = html.replace(/<script\b[\s\S]*?<\/script>/g, "");
   assert.doesNotMatch(markup, /bigitem259/);
   assert.match(html, /bigitem259/);
+});
+
+/** The per-operation page's API sidebar (OpNav), as built. */
+const opSidebar = (html: string) => {
+  const start = html.indexOf('class="ml-apinav');
+  assert.ok(start >= 0, "the page has the API sidebar");
+  return html.slice(start, html.indexOf("</nav>", start));
+};
+/** The links in `side` marked as the current page. */
+const currentLinks = (side: string) => [...side.matchAll(/<a\b[^>]*aria-current="page"[^>]*>/g)].map((m) => m[0]);
+
+test("an operation's page keeps the API sidebar, with that operation current", { skip }, () => {
+  const side = opSidebar(page(reference, "api-reference/thingsOp1"));
+  assert.match(side, /aria-label="API reference"/);
+  const current = currentLinks(side);
+  assert.equal(current.length, 1, current.join("\n"));
+  assert.match(current[0], /href="\/api-reference\/thingsOp1"/);
+  // Its siblings link to their own pages, and the other resources are there.
+  assert.match(side, /href="\/api-reference\/thingsOp2"/);
+  assert.match(side, /href="\/api-reference\/others"/);
+});
+
+test("an operation whose tag also has sub-tags is listed in its group, with its siblings", { skip }, () => {
+  const side = opSidebar(page(reference, "api-reference/toolsOp1"));
+  const current = currentLinks(side);
+  assert.equal(current.length, 1, current.join("\n"));
+  assert.match(current[0], /href="\/api-reference\/toolsOp1"/);
+  assert.match(side, /href="\/api-reference\/toolsOp0"/);
+  // The sub-tag stays in the group, as a link to its page.
+  assert.match(side, /href="\/api-reference\/tools-fx"/);
+  // And a sub-tag's own operation is current on its page.
+  const fx = currentLinks(opSidebar(page(reference, "api-reference/fxOp0")));
+  assert.equal(fx.length, 1, fx.join("\n"));
+  assert.match(fx[0], /href="\/api-reference\/fxOp0"/);
+});
+
+test("an operation's page isn't taken for the reference: header search and Ask AI", { skip }, () => {
+  // HeaderSearch asks the reference's own search dialog when the page has a
+  // .ml-apiref; an operation's page has none, so it mounts the docs search. The
+  // room made for the Ask AI panel is .ml-apiref's too.
+  const html = page(holding, "api-reference/thingsOp1");
+  assert.match(html, /class="nav-search"/);
+  opSidebar(html);
+  assert.doesNotMatch(html, /class="[^"]*\bml-apiref\b/);
+  // The reference's tag pages keep it.
+  assert.match(page(holding, "api-reference/things"), /class="[^"]*\bml-apiref\b/);
 });

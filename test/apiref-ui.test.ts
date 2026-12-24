@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 // lib/ imports resolve via test/setup.mjs, which `npm test` loads first.
 import { normalize } from "../lib/openapi.ts";
-import { buildApiRefView } from "../lib/apiref-view.ts";
+import { buildApiNav, buildApiRefView } from "../lib/apiref-view.ts";
 
 const ok = (content?: Record<string, unknown>) => ({ description: "OK", ...(content ? { content } : {}) });
 const json = { "application/json": { schema: { type: "object" } } };
@@ -64,4 +64,36 @@ test("the active resource is named once in the sidebar: its heading, not a first
   assert.ok(active && active.kind === "resource");
   assert.equal(active.ops.some((o) => o.id === active.slug || o.name === active.name), false);
   assert.equal(active.ops.length, view.resource.sections.length);
+});
+
+test("an operation's sidebar lists its tag's operations, also when the tag has sub-tags", () => {
+  const nested = {
+    openapi: "3.1.0",
+    info: { title: "t", version: "1" },
+    tags: [{ name: "tools" }, { name: "tools/fx" }, { name: "speech" }],
+    paths: {
+      "/a": { get: { operationId: "a", summary: "A", tags: ["tools"], responses: { "200": ok() } } },
+      "/b": { get: { operationId: "b", summary: "B", tags: ["tools"], responses: { "200": ok() } } },
+      "/fx": { get: { operationId: "fx", summary: "FX", tags: ["tools/fx"], responses: { "200": ok() } } },
+      "/s": { get: { operationId: "s", summary: "S", tags: ["speech"], responses: { "200": ok() } } },
+    },
+  };
+  const doc = normalize(nested, {});
+  const [tools, speech] = buildApiNav(doc, "tools")[0].nav;
+  assert.ok(tools.kind === "group" && tools.active && tools.expanded);
+  assert.deepEqual(tools.ops?.map((o) => o.opId), ["a", "b"]);
+  // The sub-tag is still a child, and nothing else is active.
+  assert.deepEqual(tools.children.map((c) => c.slug), ["tools-fx"]);
+  assert.ok(tools.children[0].kind === "resource" && !tools.children[0].active);
+  assert.ok(speech.kind === "resource" && !speech.active && speech.ops.length === 0);
+  // A sub-tag's operations sit on it; its group is open but has none of its own.
+  const [tools2] = buildApiNav(doc, "tools/fx")[0].nav;
+  assert.ok(tools2.kind === "group" && !tools2.active && tools2.expanded && !tools2.ops);
+  const fx = tools2.children[0];
+  assert.ok(fx.kind === "resource" && fx.active);
+  assert.deepEqual(fx.ops.map((o) => o.opId), ["fx"]);
+  // The tag page's group lists its operations in the page, not the sidebar.
+  const view = buildApiRefView(doc, nested, "tools");
+  const group = view.nav[0];
+  assert.ok(group.kind === "group" && group.active && !group.ops);
 });

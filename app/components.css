@@ -464,6 +464,21 @@ textarea.ml-pg-input { height: auto; padding: 8px 10px; line-height: 1.55; resiz
 @media (max-width: 1080px) {
   .api-op-side { position: static; height: auto; border-left: 0; border-top: 1px solid var(--line); padding: 24px 48px 60px; }
 }
+/* Per-operation page with the left API sidebar (deep links keep the menu).
+   Column widths and the 880px drawer breakpoint mirror .ml-apiref .api. The
+   sidebar takes 240-280px, so the code column moves under the content from
+   1320px instead of 1080px, or the content gets too narrow. */
+.api-op-cols { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
+.api-op-cols > .api-op-navcol { align-self: stretch; min-height: 0; border-right: 1px solid var(--line); }
+@media (max-width: 1320px) {
+  .api-op-cols .api-op-shell { grid-template-columns: 1fr; }
+  .api-op-cols .api-op-side { position: static; height: auto; border-left: 0; border-top: 1px solid var(--line); padding: 24px 48px 60px; }
+}
+@media (max-width: 1080px) { .api-op-cols { grid-template-columns: 240px minmax(0, 1fr); } }
+@media (max-width: 880px) {
+  .api-op-cols { grid-template-columns: 1fr; }
+  .api-op-cols > .api-op-navcol { border-right: 0; }
+}
 .api-op-extended { margin-bottom: 24px; }
 /* Operation pages have no .docs-shell, so the guides' `.docs-shell .docs-prose a`
    never reaches the MDX overlay; same link style here. Only class-less anchors

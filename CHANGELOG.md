@@ -101,6 +101,13 @@ All notable changes to `@markline/markline` and `@markline/create`.
   YAML `api.asyncapi.file`) is read like `asyncapi.json`: as plain data, with
   aliases capped and repeated keys refused, and a broken one named with its
   line. `yaml` is now a direct dependency, at the version already installed.
+- **The API sidebar on per-operation pages.** A deep link to an operation
+  (`/api-reference/<operationId>`) now shows the API sidebar: every resource,
+  and its tag's operations as links with this one marked current, so readers
+  arriving from search or a shared link keep the menu. Unlike the tag page's
+  sidebar it doesn't list WebSocket channels or events yet, and it has no
+  search box, version picker or Ask AI button; header search works there as on
+  docs pages.
 - **Site language.** `lang` in markline.json sets the pages' `<html lang>`
   for a site written in one language other than English, without setting up
   `i18n`. A site with a single locale now uses that locale's id too (it got

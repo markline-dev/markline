@@ -109,6 +109,16 @@ test("the build script orders and groups pages the same way", async () => {
     resourcePages: (spec: object, api?: object) => { name: string; slug: string; section: string | null }[];
   };
   const withGroups = { ...spec, "x-tagGroups": [{ name: "Core", tags: ["models", "voices"] }] };
+  // Accented tags: the build's slug drops accents as tagSlug does, so "Résumé" shares "Resume"'s page.
+  const accented = {
+    ...spec,
+    paths: {
+      ...spec.paths,
+      "/credits": { get: op("credits", ["Créditos y Saldo"]) },
+      "/resume": { get: op("resume", ["Resume"]) },
+      "/resume2": { get: op("resume2", ["Résumé"]) },
+    },
+  };
   const cases: [NormalizeOptions, object][] = [
     [{ sections: SECTIONS }, spec],
     [{ tags: { secret: { hidden: true }, "Conversational AI": { mergeInto: "agents" } }, sections: SECTIONS }, spec],
@@ -118,6 +128,8 @@ test("the build script orders and groups pages the same way", async () => {
     [{ sections: [{ title: "A", tags: ["voices/pvc"] }, { title: "A", tags: ["models"] }] }, spec],
     [{ sections: [{ title: "A", tags: ["voices"] }, { title: "B", tags: ["voices/pvc"] }] }, spec],
     [{ sections: [{ title: "Pro", tags: ["voices/pvc"] }, { title: "Instant", tags: ["voices/ivc"] }] }, spec],
+    [{}, accented],
+    [{ sections: [{ title: "Billing", tags: ["Créditos y Saldo", "Résumé"] }] }, accented],
   ];
   for (const [api, raw] of cases) {
     const d = doc(api, raw);
@@ -134,6 +146,10 @@ test("the build script orders and groups pages the same way", async () => {
       resourcePages(raw, api).map((p) => [p.name, p.slug, p.section]),
       d.tags.map((t) => [t.name, tagSlug(t.name), inSection.get(t.name) ?? null]),
     );
+    if (raw === accented) {
+      assert.ok(resourcePages(raw, api).some((p) => p.slug === "creditos-y-saldo"));
+      assert.ok(plan.warnings.some((w) => w.includes('"Resume", "Résumé" share the URL /api-reference/resume')), plan.warnings.join("\n"));
+    }
   }
 });
 

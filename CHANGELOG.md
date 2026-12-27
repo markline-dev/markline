@@ -210,6 +210,11 @@ All notable changes to `@markline/markline` and `@markline/create`.
   which, once each.
 
 ### Fixed
+- **Images keep the base path.** With `MARKLINE_BASE_PATH` set, a Markdown
+  image or `<Image>` in a page, and an image in a spec description, asked for
+  `/a.png` outside the site and didn't load. They get the base path now. Write
+  the path without it; one that already has it, as a workaround, would get it
+  twice.
 - **`markline init` and `npm create @markline` never touch your files.** In a
   folder without a `markline.json` they copied the starter over whatever was
   there (`docs/index.mdx`, `api/openapi.json`, `package.json`, `Dockerfile`, …),

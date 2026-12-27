@@ -5,6 +5,7 @@ import remarkRehype from "remark-rehype";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeStringify from "rehype-stringify";
 import { safeHref } from "@/scripts/safe-href.mjs";
+import { withBasePath } from "./base-path";
 
 // Descriptions come from the OpenAPI spec and are injected via
 // dangerouslySetInnerHTML, so the output is sanitized: raw HTML in the source
@@ -12,12 +13,20 @@ import { safeHref } from "@/scripts/safe-href.mjs";
 // schema keeps only the elements and attributes GFM produces (links, code,
 // tables, lists). A link's href follows the rule every link does
 // (scripts/safe-href.mjs): javascript:, data:, vbscript: and file: go, while
-// mailto:, tel: or an app's own scheme stay.
-type Hast = { type: string; properties?: Record<string, unknown>; children?: Hast[] };
+// mailto:, tel: or an app's own scheme stay. An image of the site ("/a.png")
+// gets the base path, as in pages.
+type Hast = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: Hast[] };
 const schema = { ...defaultSchema, protocols: { ...defaultSchema.protocols, href: undefined } };
 const rehypeSafeHrefs = () => (tree: Hast) => {
   const walk = (n: Hast) => {
     if (n.type === "element" && n.properties && "href" in n.properties && !safeHref(n.properties.href)) delete n.properties.href;
+    n.children?.forEach(walk);
+  };
+  walk(tree);
+};
+const rehypeImagePaths = () => (tree: Hast) => {
+  const walk = (n: Hast) => {
+    if (n.type === "element" && n.tagName === "img" && typeof n.properties?.src === "string") n.properties.src = withBasePath(n.properties.src);
     n.children?.forEach(walk);
   };
   walk(tree);
@@ -28,6 +37,7 @@ const mdProcessor = unified()
   .use(remarkRehype)
   .use(rehypeSanitize, schema)
   .use(rehypeSafeHrefs)
+  .use(rehypeImagePaths)
   .use(rehypeStringify);
 
 /** Render markdown from spec descriptions to sanitized HTML. Unwraps single paragraphs to keep inline flow. */

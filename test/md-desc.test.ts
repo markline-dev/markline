@@ -55,3 +55,19 @@ test("mdToText truncates on a word boundary with an ellipsis", () => {
   assert.ok(out!.endsWith("…"));
   assert.ok(!out!.includes("  "));
 });
+
+test("an image of the site gets the base path; others don't", () => {
+  const before = process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH;
+  try {
+    delete process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH;
+    assert.equal(mdToHtml("![d](/a.png)"), '<img src="/a.png" alt="d">');
+    process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH = "/docs";
+    assert.equal(mdToHtml("![d](/a.png)"), '<img src="/docs/a.png" alt="d">');
+    // A path is written without the base path, so one that starts like it still gets it.
+    assert.equal(mdToHtml("![d](/docs/a.png)"), '<img src="/docs/docs/a.png" alt="d">');
+    for (const u of ["https://x.dev/a.png", "//cdn.x/a.png", "a.png"]) assert.equal(mdToHtml(`![d](${u})`), `<img src="${u}" alt="d">`, u);
+  } finally {
+    if (before === undefined) delete process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH;
+    else process.env.NEXT_PUBLIC_MARKLINE_BASE_PATH = before;
+  }
+});

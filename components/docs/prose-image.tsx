@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { withBasePath } from "@/lib/base-path";
 
 /**
  * Images in page text: markdown `![alt](src "caption")` and `<Image>`.
@@ -12,6 +13,7 @@ import { createPortal } from "react-dom";
  * - The title (or `caption`) shows under the image.
  * - Clicking an image that was shrunk to fit the column opens it full size.
  *   `#nozoom` on the URL, or `zoom={false}`, turns that off.
+ * - A path of the site ("/a.png") gets the base path the site is served under.
  *
  * Rendered with spans, not <figure>: a markdown image sits inside a <p>, where
  * block elements are invalid and React would fail to hydrate.
@@ -29,7 +31,8 @@ function parse(src: string) {
   return { url: s, theme: flags.has("light") ? "light" : flags.has("dark") ? "dark" : undefined, zoom: !flags.has("nozoom") };
 }
 
-function Zoomable({ src, alt, theme, zoom }: { src: string; alt: string; theme?: string; zoom: boolean }) {
+function Zoomable({ src: path, alt, theme, zoom }: { src: string; alt: string; theme?: string; zoom: boolean }) {
+  const src = withBasePath(path);
   const ref = useRef<HTMLImageElement>(null);
   const [canZoom, setCanZoom] = useState(false);
   const [open, setOpen] = useState(false);
